@@ -52,9 +52,6 @@ cc_defaults {
         "-Wno-cast-qual",
         "-Wno-sometimes-uninitialized",
 
-        /* TODO(b/436814456): Remove these warning options once clang supports __nonstring__ */
-        "-Wno-error=unknown-attributes",
-
         "-D_DEFAULT_SOURCE",
         "-D_GNU_SOURCE",
 
