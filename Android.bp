@@ -50,9 +50,7 @@ cc_defaults {
 
         "-Wno-sign-compare",
         "-Wno-cast-qual",
-
-        /* TODO(b/436814456): Remove these warning options once clang supports __nonstring__ */
-        "-Wno-error=unknown-attributes",
+        "-Wno-sometimes-uninitialized",
 
         "-D_DEFAULT_SOURCE",
         "-D_GNU_SOURCE",
@@ -65,6 +63,7 @@ cc_defaults {
         "util/cbfstool",
         "src/commonlib/include",
         "src/commonlib/bsd/include",
+        "src/commonlib/bsd/zstd",
         "src",
         "src/vendorcode/intel/edk2/uefi_2.4/MdePkg/Include",
     ],
@@ -74,7 +73,7 @@ cc_defaults {
     name: "coreboot-tools-with-vboot-defaults",
     defaults: ["coreboot-tools-defaults"],
     include_dirs: ["external/vboot_reference/host/lib/include"],
-    static_libs: ["libvboot_host"],
+    shared_libs: ["libvboot_host"],
 }
 
 genrule {
@@ -111,6 +110,7 @@ cc_binary {
     cflags: [
         "-Wno-error=missing-prototypes",
         "-Wno-error=strict-prototypes",
+        "-DZSTD_DISABLE_ASM=1",
     ],
     srcs: [
         "util/cbfstool/cbfstool.c",
@@ -139,13 +139,36 @@ cc_binary {
         "util/cbfstool/lz4/lib/lz4.c",
         "util/cbfstool/lz4/lib/lz4hc.c",
         "util/cbfstool/lz4/lib/lz4frame.c",
-        "util/cbfstool/lz4/lib/xxhash.c",
         "src/commonlib/bsd/lz4_wrapper.c",
+        "src/commonlib/bsd/xxhash.c",
 
         "util/cbfstool/lzma/lzma.c",
         "util/cbfstool/lzma/C/LzFind.c",
         "util/cbfstool/lzma/C/LzmaDec.c",
         "util/cbfstool/lzma/C/LzmaEnc.c",
+
+        "src/commonlib/bsd/zstd/common/debug.c",
+        "src/commonlib/bsd/zstd/common/entropy_common.c",
+        "src/commonlib/bsd/zstd/common/error_private.c",
+        "src/commonlib/bsd/zstd/common/fse_decompress.c",
+        "src/commonlib/bsd/zstd/common/zstd_common.c",
+        "src/commonlib/bsd/zstd/compress/fse_compress.c",
+        "src/commonlib/bsd/zstd/compress/hist.c",
+        "src/commonlib/bsd/zstd/compress/huf_compress.c",
+        "src/commonlib/bsd/zstd/compress/zstd_compress.c",
+        "src/commonlib/bsd/zstd/compress/zstd_compress_literals.c",
+        "src/commonlib/bsd/zstd/compress/zstd_compress_sequences.c",
+        "src/commonlib/bsd/zstd/compress/zstd_compress_superblock.c",
+        "src/commonlib/bsd/zstd/compress/zstd_double_fast.c",
+        "src/commonlib/bsd/zstd/compress/zstd_fast.c",
+        "src/commonlib/bsd/zstd/compress/zstd_lazy.c",
+        "src/commonlib/bsd/zstd/compress/zstd_ldm.c",
+        "src/commonlib/bsd/zstd/compress/zstd_preSplit.c",
+        "src/commonlib/bsd/zstd/compress/zstd_opt.c",
+        "src/commonlib/bsd/zstd/decompress/huf_decompress.c",
+        "src/commonlib/bsd/zstd/decompress/zstd_ddict.c",
+        "src/commonlib/bsd/zstd/decompress/zstd_decompress_block.c",
+        "src/commonlib/bsd/zstd/decompress/zstd_decompress.c",
     ],
     generated_headers: ["fmd_shipped_headers"],
 }
@@ -186,9 +209,9 @@ cc_binary {
     vendor: true,
     srcs: [
         "util/cbmem/cbmem.c",
-	"util/cbmem/cbmem_drv.c",
-	"util/cbmem/devmem_drv.c",
-	"util/cbmem/sysfs_drv.c",
+        "util/cbmem/cbmem_drv.c",
+        "util/cbmem/devmem_drv.c",
+        "util/cbmem/sysfs_drv.c",
         "src/commonlib/bsd/ipchksum.c",
     ],
 }
