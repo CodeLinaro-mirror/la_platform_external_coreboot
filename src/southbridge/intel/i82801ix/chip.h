@@ -5,6 +5,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <southbridge/intel/common/lpc_def.h>
 
 enum {
 	THTL_DEF = 0, THTL_87_5 = 1, THTL_75_0 = 2, THTL_62_5 = 3,
@@ -56,6 +57,7 @@ struct southbridge_intel_i82801ix_config {
 
 	/* IDE configuration */
 	uint8_t sata_port_map : 6;
+	uint8_t sata_hotplug_map : 6;
 	bool sata_clock_request;
 	bool sata_traffic_monitor;
 

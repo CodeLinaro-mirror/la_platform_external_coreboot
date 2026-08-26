@@ -10,6 +10,8 @@
 #include <fsp/util.h>
 #include <intelbasecode/ramtop.h>
 #include <intelblocks/cpulib.h>
+#include <intelblocks/tcss.h>
+#include <option.h>
 #include <soc/iomap.h>
 #include <soc/msr.h>
 #include <soc/pcie.h>
@@ -40,8 +42,8 @@ static void fill_fspm_igd_params(FSP_M_CONFIG *m_cfg,
 	};
 	m_cfg->InternalGraphics = !CONFIG(SOC_INTEL_DISABLE_IGD) && is_devfn_enabled(PCI_DEVFN_IGD);
 	if (m_cfg->InternalGraphics) {
-		/* IGD is enabled, set IGD stolen size to 64MB. */
-		m_cfg->IgdDvmt50PreAlloc = IGD_SM_64MB;
+		/* IGD is enabled, set IGD stolen size to 128MB. */
+		m_cfg->IgdDvmt50PreAlloc = IGD_SM_128MB;
 		/* DP port config */
 		m_cfg->DdiPortAConfig = config->ddi_port_A_config;
 		m_cfg->DdiPortBConfig = config->ddi_port_B_config;
@@ -64,6 +66,9 @@ static void fill_fspm_igd_params(FSP_M_CONFIG *m_cfg,
 			*ddi_port_upds[i].hpd = 0;
 		}
 	}
+
+	/* FSP should let coreboot set subsystem IDs, which are read/write-once */
+	m_cfg->HgSubSystemId = 0;
 }
 
 static void fill_fspm_mrc_params(FSP_M_CONFIG *m_cfg,
@@ -95,11 +100,18 @@ static void fill_fspm_mrc_params(FSP_M_CONFIG *m_cfg,
 	m_cfg->LowerBasicMemTestSize = config->lower_basic_mem_test_size;
 }
 
+/* Default weak implementation that mainboards can override */
+__attribute__((weak)) bool mainboard_can_allow_flex_ratio_override(void)
+{
+    return true;
+}
+
 static void fill_fspm_cpu_params(FSP_M_CONFIG *m_cfg,
 				 const struct soc_intel_pantherlake_config *config)
 {
-	/* CpuRatio Settings */
-	if (config->cpu_ratio_override)
+	/* Skip CpuRatio override in recovery mode */
+	if (mainboard_can_allow_flex_ratio_override() && config->cpu_ratio_override)
+		/* CpuRatio Settings */
 		m_cfg->CpuRatio = config->cpu_ratio_override;
 	else
 		/* Set CpuRatio to match existing MSR value */
@@ -112,7 +124,7 @@ static void fill_fspm_cpu_params(FSP_M_CONFIG *m_cfg,
 
 static void fill_tme_params(FSP_M_CONFIG *m_cfg)
 {
-	m_cfg->TmeEnable = CONFIG(INTEL_TME) && is_tme_supported();
+	m_cfg->TmeEnable = get_uint_option("intel_tme", CONFIG(INTEL_TME)) && is_tme_supported();
 	if (!m_cfg->TmeEnable || acpi_is_wakeup_s3())
 		return;
 	m_cfg->GenerateNewTmeKey = CONFIG(TME_KEY_REGENERATION_ON_WARM_BOOT);
@@ -272,6 +284,8 @@ static void fill_fspm_tcss_params(FSP_M_CONFIG *m_cfg,
 	m_cfg->TcssPort1 = config->tcss_cap_policy[1];
 	m_cfg->TcssPort2 = config->tcss_cap_policy[2];
 	m_cfg->TcssPort3 = config->tcss_cap_policy[3];
+
+	m_cfg->TcssAuxOri = tcss_get_aux_orientation(config->tcss_ports);
 }
 
 static void fill_fspm_vtd_params(FSP_M_CONFIG *m_cfg,
@@ -312,6 +326,7 @@ static void fill_fspm_thermal_params(FSP_M_CONFIG *m_cfg,
 				     const struct soc_intel_pantherlake_config *config)
 {
 	m_cfg->TccActivationOffset = config->tcc_offset;
+	m_cfg->TccOffsetLock = 0;
 }
 
 static const struct soc_intel_pantherlake_power_map *get_map(const struct soc_intel_pantherlake_config *config)
@@ -337,17 +352,30 @@ static void fill_fspm_vr_config_params(FSP_M_CONFIG *m_cfg,
 				       const struct soc_intel_pantherlake_config *config)
 {
 	const struct soc_intel_pantherlake_power_map *map = get_map(config);
+
+	/* Set PsysPmax if it is available in DT.
+	   PsysPmax is in unit of 1/8 Watt */
+	if (config->psys_pmax_watts)
+		m_cfg->PsysPmax = config->psys_pmax_watts * 8;
+
 	if (!map)
 		return;
 
+	for (size_t i = 0; i < ARRAY_SIZE(config->cep_enable); i++) {
+		if (config->cep_enable[i])
+			m_cfg->CepEnable[i] = config->cep_enable[i];
+	}
+
+	/*
+	 * Only enable Fast Vmode when a valid IccLimit threshold exists
+	 */
 	for (size_t i = 0; i < ARRAY_SIZE(config->enable_fast_vmode); i++) {
-		if (!config->cep_enable[i])
+		if (!config->enable_fast_vmode[i])
 			continue;
-		m_cfg->CepEnable[i] = config->cep_enable[i];
-		if (config->enable_fast_vmode[i]) {
-			m_cfg->EnableFastVmode[i] = config->enable_fast_vmode[i];
-			m_cfg->IccLimit[i] = config->fast_vmode_i_trip[map->limits][i];
-		}
+		if (!config->fast_vmode_i_trip[map->sku][i])
+			continue;
+		m_cfg->EnableFastVmode[i] = config->enable_fast_vmode[i];
+		m_cfg->IccLimit[i] = config->fast_vmode_i_trip[map->sku][i];
 	}
 
 	for (size_t i = 0; i < ARRAY_SIZE(config->thermal_design_current[0]); i++) {
@@ -364,8 +392,10 @@ static void fill_fspm_vr_config_params(FSP_M_CONFIG *m_cfg,
 	}
 
 	for (size_t i = 0; i < ARRAY_SIZE(config->tdc_mode); i++) {
-		m_cfg->TdcMode[i] = config->tdc_mode[i];
-		m_cfg->TdcTimeWindow[i] = config->tdc_time_window_ms[i];
+		if (config->tdc_mode[i])
+			m_cfg->TdcMode[i] = config->tdc_mode[i];
+		if (config->tdc_time_window_ms[i])
+			m_cfg->TdcTimeWindow[i] = config->tdc_time_window_ms[i];
 	}
 
 	for (size_t i = 0; i < ARRAY_SIZE(config->ps1_threshold); i++) {
@@ -376,6 +406,8 @@ static void fill_fspm_vr_config_params(FSP_M_CONFIG *m_cfg,
 		if (config->ps3_threshold[i])
 			m_cfg->Ps3Threshold[i] = config->ps3_threshold[i];
 	}
+
+	m_cfg->VccsaShutdown = config->vccsa_shutdown;
 }
 
 #if CONFIG(PLATFORM_HAS_EARLY_LOW_BATTERY_INDICATOR)

@@ -9,6 +9,7 @@
 #include <gpio.h>
 #include <intelblocks/cfg.h>
 #include <intelblocks/gspi.h>
+#include <intelblocks/lpc_lib.h>
 #include <intelblocks/power_limit.h>
 #include <intelblocks/pcie_rp.h>
 #include <intelblocks/tcss.h>
@@ -52,7 +53,8 @@ enum soc_intel_meteorlake_power_limits {
 /* TDP values for different SKUs */
 enum soc_intel_meteorlake_cpu_tdps {
 	TDP_15W = 15,
-	TDP_28W = 28
+	TDP_28W = 28,
+	TDP_45W = 45,
 };
 
 /* Mapping of different SKUs based on CPU ID and TDP values */
@@ -66,6 +68,7 @@ static const struct {
 	{ PCI_DID_INTEL_MTL_P_ID_3, MTL_P_682_482_CORE, TDP_28W },
 	{ PCI_DID_INTEL_MTL_P_ID_1, MTL_P_682_482_CORE, TDP_28W },
 	{ PCI_DID_INTEL_ARL_H_ID_1, MTL_P_682_482_CORE, TDP_28W },
+	{ PCI_DID_INTEL_ARL_H_ID_1, MTL_P_682_482_CORE, TDP_45W },
 	{ PCI_DID_INTEL_ARL_H_ID_2, MTL_P_682_482_CORE, TDP_28W },
 };
 
@@ -391,15 +394,6 @@ struct soc_intel_meteorlake_config {
 	 * (name often contains `AUXP_DC` or `_AUX_P`).
 	 */
 	struct typec_aux_bias_pads typec_aux_bias_pads[MAX_TYPE_C_PORTS];
-
-	/*
-	 * SOC Aux orientation override:
-	 * This is a bitfield that corresponds to up to 4 TCSS ports on MTL.
-	 * Even numbered bits (0, 2, 4, 6) control the retimer being handled by SOC.
-	 * Odd numbered bits (1, 3, 5, 7) control the orientation of the physical aux lines
-	 * on the motherboard.
-	 */
-	uint16_t tcss_aux_ori;
 
 	/* Connect Topology Command timeout value */
 	uint16_t itbt_connect_topology_timeout_in_ms;

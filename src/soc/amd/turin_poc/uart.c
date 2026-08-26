@@ -1,14 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
-#include <device/mmio.h>
 #include <amdblocks/gpio.h>
 #include <amdblocks/uart.h>
 #include <commonlib/helpers.h>
 #include <soc/aoac_defs.h>
 #include <gpio.h>
 #include <soc/iomap.h>
-#include <soc/southbridge.h>
-#include <soc/uart.h>
 #include <types.h>
 
 static const struct soc_uart_ctrlr_info uart_info[] = {
@@ -24,15 +21,14 @@ static const struct soc_uart_ctrlr_info uart_info[] = {
 			PAD_NF(GPIO_137, UART2_RXD, PULL_NONE),
 			PAD_NF(GPIO_135, UART2_TXD, PULL_NONE),
 		} },
+	[3] =	{ APU_UART2_BASE, FCH_AOAC_DEV_UART3, "FUR3", {
+			PAD_NF(GPIO_140, UART3_RXD, PULL_NONE),
+			PAD_NF(GPIO_142, UART3_TXD, PULL_NONE),
+		} },
 };
 
 const struct soc_uart_ctrlr_info *soc_get_uart_ctrlr_info(size_t *num_ctrlrs)
 {
 	*num_ctrlrs = ARRAY_SIZE(uart_info);
 	return uart_info;
-}
-
-void clear_uart_legacy_config(void)
-{
-	write16((void *)FCH_LEGACY_UART_DECODE, 0);
 }

@@ -103,7 +103,6 @@ chip soc/intel/skylake
 	}"
 
 	device domain 0 on
-		device ref system_agent on end
 		device ref igpu on end
 		device ref sa_thermal on end
 		device ref south_xhci on
@@ -169,9 +168,9 @@ chip soc/intel/skylake
 		device ref lpc_espi on
 			register "serirq_mode" = "SERIRQ_CONTINUOUS"
 
-			register "gen1_dec" = "0x000c0681"
-			register "gen2_dec" = "0x000c1641"
-			register "gen3_dec" = "0x00040069"
+			register "gen1_dec" = "LPC_IO(0x680, 0x10)"
+			register "gen2_dec" = "LPC_IO(0x1640, 0x10)"
+			register "gen3_dec" = "LPC_IO(0x68, 0x8)"
 			chip drivers/pc80/tpm
 				device pnp 0c31.0 on end
 			end

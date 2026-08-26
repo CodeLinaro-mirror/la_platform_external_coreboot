@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 #include <acpi/acpigen.h>
-#include <option.h>
 #include "chip.h"
 
 /*
@@ -14,16 +13,20 @@
  *
  * Arg2 == 1:	Set the reset delay based on Arg3
  *
- * Arg2 == 3:	Set the reset method based on Arg3 (Not supported by this driver)
- * WDISABLE2 (BT_RF_KILL_N)
- * VSEC (PCI Config Space)
+ * Arg2 == 2:	Reserved
+ *
+ * Arg2 == 3:	Set the reset method based on Arg3 (required by Linux driver)
+ * Arg3 is a 4-byte buffer: [0x01, 0x00, type, 0x00]
+ *   type 0 = WDISABLE2 (BT_RF_KILL_N) - supported by this driver
+ *   type 1 = VSEC (PCI Config Space) - not supported
  */
 
 static void check_reset_delay(void *arg)
 {
 	acpigen_write_if_lequal_op_int(ARG1_OP, 0);
 	{
-		acpigen_write_return_singleton_buffer(0x03);
+		/* Bits 0, 1, 3: other funcs, reset timing, set reset method (Linux) */
+		acpigen_write_return_singleton_buffer(0x0b);
 	}
 	acpigen_write_else();
 	{
@@ -37,27 +40,48 @@ static void set_reset_delay(void *arg)
 	acpigen_write_store_op_to_namestr(ARG3_OP, "RDLY");
 }
 
+static void set_reset_method(void *arg)
+{
+	/* _RST does the reset itself (GPIO toggle or CNVi PLDR); accept. */
+	acpigen_write_return_singleton_buffer(0x01);
+}
+
 static void not_supported(void *arg)
 {
 	acpigen_write_return_singleton_buffer(0x00);
 }
 
-void (*reset_supported[])(void *) = { check_reset_delay, set_reset_delay };
+void (*reset_supported[])(void *) = {
+	check_reset_delay,	/* 0: capability query */
+	set_reset_delay,	/* 1: set delay */
+	not_supported,		/* 2: reserved */
+	set_reset_method,	/* 3: set reset method (required by Linux) */
+};
 void (*reset_unsupported[])(void *) = { not_supported };
 
 void acpi_device_intel_bt(const struct acpi_gpio *enable_gpio,
 			  const struct acpi_gpio *reset_gpio,
-			  bool audio_offload)
+			  bool audio_offload,
+			  bool cnvi_bluetooth)
 {
+	const bool cnvi_pldr = CONFIG(SOC_INTEL_COMMON_BLOCK_CNVI) &&
+		cnvi_bluetooth && !reset_gpio->pin_count;
+
 /*
  *	Name (_S0W, 2)
  */
 	acpigen_write_name_integer("_S0W", ACPI_DEVICE_SLEEP_D2);
 
 /*
- *	Name (RDLY, 0x69)
+ *	Name (RDLY, 160)  // ms, matches Linux driver default
  */
-	acpigen_write_name_integer("RDLY", 0x69);
+	acpigen_write_name_integer("RDLY", 160);
+
+/*
+ *	Name (PRRS, Zero)   // only when _RST performs a PLDR
+ */
+	if (cnvi_pldr)
+		acpigen_write_name_integer("PRRS", 0);
 
 /*
  *	Method (_DSM, 4, Serialized)
@@ -97,11 +121,15 @@ void acpi_device_intel_bt(const struct acpi_gpio *enable_gpio,
  *	}
  */
 
+	/* btintel arms _PRR/_RST recovery only if the _DSM reports reset
+	   support, so advertise it whenever _RST resets: GPIO, or CNVi PLDR. */
+	const bool reset_available = reset_gpio->pin_count || cnvi_pldr;
+
 	struct dsm_uuid uuid_callbacks[] = {
 		DSM_UUID("aa10f4e0-81ac-4233-abf6-3b2ac50e28d9",
-			reset_gpio->pin_count ?
+			reset_available ?
 				reset_supported : reset_unsupported,
-			reset_gpio->pin_count ?
+			reset_available ?
 				ARRAY_SIZE(reset_supported) : ARRAY_SIZE(reset_unsupported),
 			NULL),
 	};
@@ -157,7 +185,7 @@ void acpi_device_intel_bt(const struct acpi_gpio *enable_gpio,
 
 		acpigen_write_method("_ON", 0);
 		{
-			if (get_uint_option("bluetooth_rtd3", 1) && enable_gpio->pin_count) {
+			if (enable_gpio->pin_count) {
 				acpigen_write_store();
 				acpigen_emit_namestring("\\_SB.PCI0.GBTE");
 				acpigen_emit_byte(LOCAL0_OP);
@@ -176,7 +204,7 @@ void acpi_device_intel_bt(const struct acpi_gpio *enable_gpio,
 
 		acpigen_write_method("_OFF", 0);
 		{
-			if (get_uint_option("bluetooth_rtd3", 1) && enable_gpio->pin_count) {
+			if (enable_gpio->pin_count) {
 				acpigen_emit_namestring("\\_SB.PCI0.SBTE");
 				acpigen_emit_byte(0);
 			}
@@ -208,6 +236,11 @@ void acpi_device_intel_bt(const struct acpi_gpio *enable_gpio,
 				}
 				acpigen_pop_len();
 			}
+#if CONFIG(SOC_INTEL_COMMON_BLOCK_CNVI)
+			/* The #if only avoids an unresolved symbol on non-CNVi boards. */
+			else if (cnvi_pldr)
+				acpi_device_intel_bt_pldr_reset();
+#endif
 		}
 		acpigen_pop_len();
 	}
@@ -233,6 +266,19 @@ void acpi_device_intel_bt(const struct acpi_gpio *enable_gpio,
  *	})
  */
 	acpigen_write_name("_PR0");
+	{
+		acpigen_write_package(1);
+		acpigen_emit_namestring("BTRT");
+	}
+	acpigen_pop_len();
+
+/*
+ *	Name (_PR3, Package (0x01)
+ *	{
+ *		BTRT
+ *	})
+ */
+	acpigen_write_name("_PR3");
 	{
 		acpigen_write_package(1);
 		acpigen_emit_namestring("BTRT");

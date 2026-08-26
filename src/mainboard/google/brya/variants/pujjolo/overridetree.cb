@@ -54,18 +54,6 @@ chip soc/intel/alderlake
 
 	register "sagv" = "SaGv_Enabled"
 
-	# SOC Aux orientation override:
-	# This is a bitfield that corresponds to up to 4 TCSS ports.
-	# Bits (0,1) allocated for TCSS Port1 configuration and Bits (2,3)for TCSS Port2.
-	# TcssAuxOri = 0101b
-	# Set Bit0 and Bit2 to "1" to enable the Aux Orientation feature inside the processor.
-        # This only should be set when no retimer is present and processor-level Aux Orientation
-        # is still needed. (E.g. The PDC does not have Aux Orientation feature.)
-        # Bits 0 and 2 must be enabled first before configuring Bits 1 and 3 to be "1".
-	# Bit1,Bit3 set to "0" indicates Aux lines are not swapped on the
-	# motherboard to USBC connector
-	register "tcss_aux_ori" = "0"
-
 	register "typec_aux_bias_pads[0]" = "{.pad_auxp_dc = GPP_E22, .pad_auxn_dc = GPP_E23}"
 	register "typec_aux_bias_pads[1]" = "{.pad_auxp_dc = GPP_A21, .pad_auxn_dc = GPP_A22}"
 
@@ -85,7 +73,7 @@ chip soc/intel/alderlake
 	register "usb3_ports[2]" = "USB3_PORT_DEFAULT(OC_SKIP)"	# USB3 port for WWAN
 
 	# HD Audio
-	register "pch_hda_dsp_enable" = "1"
+	register "pch_hda_dsp_enable" = "true"
 	register "pch_hda_audio_link_hda_enable" = "1"
 	register "pch_hda_idisp_link_tmode" = "HDA_TMODE_8T"
 	register "pch_hda_idisp_link_frequency" = "HDA_LINKFREQ_96MHZ"
@@ -388,6 +376,7 @@ chip soc/intel/alderlake
 				register "acpi_uid" = "0"
 				register "acpi_name" = ""CAM0""
 				register "chip_name" = ""Ov 8856 Camera""
+				register "sensor_name" = ""CJAJ813""
 				register "device_type" = "INTEL_ACPI_CAMERA_SENSOR"
 				register "has_power_resource" = "1"
 				register "max_dstate_for_probe" = "ACPI_DEVICE_SLEEP_D3_COLD"
@@ -680,6 +669,7 @@ chip soc/intel/alderlake
 					chip drivers/usb/acpi
 						register "desc" = ""USB2 Bluetooth""
 						register "type" = "UPC_TYPE_INTERNAL"
+						register "is_intel_bluetooth" = "1"
 						register "reset_gpio" =
 							"ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_D4)"
 						device ref usb2_port8 on end
@@ -687,6 +677,7 @@ chip soc/intel/alderlake
 					chip drivers/usb/acpi
 						register "desc" = ""CNVi Bluetooth""
 						register "type" = "UPC_TYPE_INTERNAL"
+						register "is_intel_bluetooth" = "1"
 						register "reset_gpio" =
 							"ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_D4)"
 						device ref usb2_port10 on end

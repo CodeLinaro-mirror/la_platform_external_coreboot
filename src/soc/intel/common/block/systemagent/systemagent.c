@@ -425,6 +425,11 @@ struct device_operations systemagent_ops = {
 };
 
 static const unsigned short systemagent_ids[] = {
+	PCI_DID_INTEL_NVL_ID_1,
+	PCI_DID_INTEL_NVL_ID_2,
+	PCI_DID_INTEL_NVL_ID_3,
+	PCI_DID_INTEL_NVL_ID_4,
+	PCI_DID_INTEL_NVL_ID_5,
 	PCI_DID_INTEL_WCL_ID_1,
 	PCI_DID_INTEL_WCL_ID_2,
 	PCI_DID_INTEL_WCL_ID_3,
@@ -538,7 +543,6 @@ static const unsigned short systemagent_ids[] = {
 	PCI_DID_INTEL_ADL_P_ID_6,
 	PCI_DID_INTEL_ADL_P_ID_7,
 	PCI_DID_INTEL_ADL_P_ID_8,
-	PCI_DID_INTEL_ADL_P_ID_9,
 	PCI_DID_INTEL_ADL_P_ID_10,
 	PCI_DID_INTEL_ADL_M_ID_1,
 	PCI_DID_INTEL_ADL_M_ID_2,
@@ -567,6 +571,7 @@ static const unsigned short systemagent_ids[] = {
 	PCI_DID_INTEL_RPL_S_ID_3,
 	PCI_DID_INTEL_RPL_S_ID_4,
 	PCI_DID_INTEL_RPL_S_ID_5,
+	PCI_DID_INTEL_RPL_S_ID_6,
 	PCI_DID_INTEL_RPL_P_ID_1,
 	PCI_DID_INTEL_RPL_P_ID_2,
 	PCI_DID_INTEL_RPL_P_ID_3,

@@ -91,6 +91,8 @@ enum {
 	LB_TAG_CAPSULE			= 0x0046,
 	LB_TAG_CFR_ROOT			= 0x0047,
 	LB_TAG_ROOT_BRIDGE_INFO		= 0x0048,
+	LB_TAG_PANEL_POWEROFF		= 0x0049,
+	LB_TAG_SDHCI_NONPCI		= 0x004a,
 	/* The following options are CMOS-related */
 	LB_TAG_CMOS_OPTION_TABLE	= 0x00c8,
 	LB_TAG_OPTION			= 0x00c9,
@@ -320,7 +322,7 @@ struct lb_gpio {
 #define ACTIVE_HIGH	1
 	uint32_t value;
 #define GPIO_MAX_NAME_LENGTH 16
-	uint8_t name[GPIO_MAX_NAME_LENGTH];
+	uint8_t __nonstring name[GPIO_MAX_NAME_LENGTH];
 };
 
 struct lb_gpios {
@@ -629,16 +631,40 @@ struct lb_cfr {
 	/* struct lb_cfr_option_form		forms[] */
 };
 
+struct lb_panel_poweroff {
+	uint32_t tag;
+	uint32_t size;
+
+	/* MIPI DSI poweroff commands from panel_serializable_data. */
+	uint8_t cmd[];
+};
+
 enum boot_mode_t {
+	/* Regular boot scenarios */
 	LB_BOOT_MODE_NORMAL,
+	/* Device is booting in low-batter w/o charger attached */
 	LB_BOOT_MODE_LOW_BATTERY,
+	/* Device is booting in low-batter w/ charger attached */
+	LB_BOOT_MODE_LOW_BATTERY_CHARGING,
+	/* Device is booting in due to charger insertion */
 	LB_BOOT_MODE_OFFMODE_CHARGING,
+	/* Device is booting in due to RTC alarm */
+	LB_BOOT_MODE_RTC_WAKE,
+	/* Device is booting in "no-battery" */
+	LB_BOOT_MODE_NO_BATTERY,
+	/* Device is booting with flash protections disabled.
+	 *
+	 * The payload is part of the trusted code base and can be used to update the flash.
+	 * The payload is also responsible to lock down the platform or reboot in order
+	 * to re-enable flash protection mechanisms.
+	 * The payload must not allow any untrusted code (Option ROMs, Bootloaders, ...)
+	 * to run in this boot mode.
+	 */
+	LB_BOOT_MODE_FLASH_UPDATE,
 };
 
 /*
- * Boot Mode: Pass the platform boot mode information to payload about
- * booting in low-battery mode or off-mode charging. This information
- * is useful for payload to implement charger driver.
+ * Boot Mode: Pass the platform boot mode information to payload.
  */
 struct lb_boot_mode {
 	uint32_t tag;

@@ -5,7 +5,7 @@ if PAYLOAD_EDK2
 config PAYLOAD_FILE
 	string "edk2 binary"
 	default "$(obj)/UEFIPAYLOAD.fd" if EDK2_UEFIPAYLOAD
-	default "$(obj)/ShimmedUniversalPayload.elf" if EDK2_UNIVERSAL_PAYLOAD
+	default "$(obj)/UniversalPayload.fit" if EDK2_UNIVERSAL_PAYLOAD
 	help
 	  The result of a UefiPayloadPkg build
 
@@ -24,6 +24,7 @@ config EDK2_UEFIPAYLOAD
 
 config EDK2_UNIVERSAL_PAYLOAD
 	bool "Build Universal Payload"
+	select PAYLOAD_FIT_SUPPORT
 	help
 	  Select this option if you want to build a coreboot image
 	  with EDK2s Universal Payload. If you don't know what this is
@@ -33,17 +34,13 @@ config EDK2_UNIVERSAL_PAYLOAD
 	  https://github.com/tianocore/edk2, as this is regularly build tested
 	  and it encourages patches to be merged upstream.
 
-	  Whilst the required patches are being merged, this is pointed to
-	  Star Labs GitHub repository which contains these patches and is based
-	  on a known working commit.
-
 	  See https://universalscalablefirmware.github.io/documentation/ for more information.
 
 endchoice
 
 choice
 	prompt "Tianocore's EDK II payload"
-	default EDK2_REPO_CUSTOM if EDK2_UNIVERSAL_PAYLOAD
+	default EDK2_REPO_OFFICIAL if EDK2_UNIVERSAL_PAYLOAD
 	default EDK2_REPO_MRCHROMEBOX
 	help
 	  Select which type of payload edk2 will build (default is UefiPayload)
@@ -76,7 +73,6 @@ endchoice
 
 config EDK2_REPOSITORY
 	string "URL to git repository for edk2"
-	default "https://github.com/starlabsltd/edk2" if EDK2_UNIVERSAL_PAYLOAD
 	default "https://github.com/mrchromebox/edk2" if EDK2_REPO_MRCHROMEBOX
 	default "https://github.com/tianocore/edk2" if EDK2_REPO_OFFICIAL
 	default "" if EDK2_REPO_CUSTOM
@@ -86,8 +82,7 @@ config EDK2_REPOSITORY
 
 config EDK2_TAG_OR_REV
 	string "Insert a commit's SHA-1 or a branch name"
-	default "origin/uefipayload_2511" if EDK2_REPO_MRCHROMEBOX
-	default "origin/universalpayload" if EDK2_UNIVERSAL_PAYLOAD
+	default "origin/uefipayload_2605" if EDK2_REPO_MRCHROMEBOX
 	default "origin/master" if EDK2_REPO_OFFICIAL
 	default "" if EDK2_REPO_CUSTOM
 	help
@@ -244,7 +239,6 @@ config EDK2_PRIORITIZE_INTERNAL
 
 config EDK2_LOAD_OPTION_ROMS
 	bool "Load and Execute OpROMs on PCIe devices"
-	depends on !EDK2_REPO_OFFICIAL
 	default n
 	help
 	  Load and execute OpROMs on PCIe devices.
@@ -275,11 +269,37 @@ config EDK2_SERIAL_SUPPORT
 
 config EDK2_SECURE_BOOT_SUPPORT
 	bool "Enable UEFI Secure Boot support"
-	depends on !EDK2_REPO_OFFICIAL && SMMSTORE_V2
-	default y if EDK2_REPO_MRCHROMEBOX && SMMSTORE_V2
+	depends on !EDK2_REPO_OFFICIAL && SMMSTORE
+	default y if EDK2_REPO_MRCHROMEBOX && SMMSTORE
 	help
 	  Select this option to enable UEFI SecureBoot support in edk2.
-	  UEFI SecureBoot will be disabled by default and can be enabled from the menu option.
+	  By default, keys are enrolled on first boot but Secure Boot stays
+	  disabled until enabled from the setup menu (or via
+	  EDK2_SECURE_BOOT_DEFAULT_ENABLE config).
+
+config EDK2_SECURE_BOOT_DEFAULT_ENABLE
+	bool "Enable UEFI Secure Boot by default"
+	depends on EDK2_SECURE_BOOT_SUPPORT && EDK2_REPO_MRCHROMEBOX
+	help
+	  After EnrollDefaultKeys provisions the default PK/KEK/db/dbx on
+	  first boot, leave Secure Boot enabled instead of forcing it off.
+
+config EDK2_USE_LVGL_RENDERER
+	bool "Use the LVGL graphical setup renderer"
+	default y if !EDK2_SERIAL_SUPPORT
+	depends on EDK2_REPO_MRCHROMEBOX
+	help
+	  Render the firmware setup and boot menu with the LVGL-based
+	  graphical HII display engine (LvglDisplayEngineDxe) instead of the
+	  default text-mode renderer (DisplayEngineDxe). This produces a
+	  modern, graphical setup UI and enables absolute-pointer (touch/
+	  mouse) input.
+
+	  A working graphics framebuffer (GOP) is required; on a text-only
+	  console the setup UI will not be usable. This option is independent
+	  of the serial terminal, but leaving the serial terminal enabled
+	  will noticeably slow down menu rendering. Enabling it also pulls
+	  the LVGL library into the payload, increasing its size.
 
 config EDK2_GOP_DRIVER
 	bool "Add a GOP driver to the Tianocore build"

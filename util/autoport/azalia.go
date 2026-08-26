@@ -11,7 +11,7 @@ type azalia struct {
 func (i azalia) Scan(ctx Context, addr PCIDevData) {
 	/* FIXME: Rework to output new verb table format, or better
 	   yet use hda-decoder to avoid duplicating functionality */
-	KconfigBool["AZALIA_USE_LEGACY_VERB_TABLE"] = true
+	KconfigSelect["AZALIA_USE_LEGACY_VERB_TABLE"] = ""
 
 	az := Create(ctx, "hda_verb.c")
 	defer az.Close()
@@ -65,7 +65,17 @@ func init() {
 	RegisterPCI(0x8086, 0x1c20, azalia{})
 	/* C216/ivybridge */
 	RegisterPCI(0x8086, 0x1e20, azalia{})
-	/* Lynx Point */
+	/* Lynx Point (8 Series PCH) */
 	RegisterPCI(0x8086, 0x8c20, azalia{})
 	RegisterPCI(0x8086, 0x9c20, azalia{})
+	/* Lynx Point Refresh (9 Series PCH) */
+	RegisterPCI(0x8086, 0x8ca0, azalia{})
+	/* Panther Lake */
+	RegisterPCI(0x8086, 0xe428, azalia{})
+	RegisterPCI(0x8086, 0xe328, azalia{})
+	/* Wildcat Lake */
+	RegisterPCI(0x8086, 0x4d28, azalia{})
+	/* Nova Lake */
+	RegisterPCI(0x8086, 0xd328, azalia{})
+	RegisterPCI(0x8086, 0x6e50, azalia{})
 }

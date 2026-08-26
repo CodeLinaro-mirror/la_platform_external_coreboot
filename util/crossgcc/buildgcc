@@ -38,19 +38,19 @@ COREBOOT_MIRROR_URL="https://www.coreboot.org/releases/crossgcc-sources"
 # Math libraries (GCC dependencies)
 GMP_VERSION=6.3.0
 MPFR_VERSION=4.2.2
-MPC_VERSION=1.3.1
+MPC_VERSION=1.4.1
 # Core GCC components
-GCC_VERSION=14.2.0
-BINUTILS_VERSION=2.45
+GCC_VERSION=15.2.0
+BINUTILS_VERSION=2.46.1
 LIBSTDCXX_VERSION="${GCC_VERSION}"	# GCC-specific C++ library
 
 # Low-level Tools (built after GCC)
-NASM_VERSION=2.16.03	# x86 assembly
-IASL_VERSION=20250807	# ACPI compiler
+NASM_VERSION=3.02	# x86 assembly
+IASL_VERSION=20251212	# ACPI compiler
 
 # Clang/LLVM Toolchain (alternative to GCC, built separately)
-CLANG_VERSION=18.1.8
-CMAKE_VERSION=4.0.3	# Required for building Clang
+CLANG_VERSION=22.1.8
+CMAKE_VERSION=4.3.4	# Required for building Clang
 
 # Architecture-specific options
 RISCV_ISA_SPEC=20191213
@@ -58,20 +58,14 @@ RISCV_ISA_SPEC=20191213
 # Filename for each package
 GMP_ARCHIVE="gmp-${GMP_VERSION}.tar.xz"
 MPFR_ARCHIVE="mpfr-${MPFR_VERSION}.tar.xz"
-MPC_ARCHIVE="mpc-${MPC_VERSION}.tar.gz"
+MPC_ARCHIVE="mpc-${MPC_VERSION}.tar.xz"
 GCC_ARCHIVE="gcc-${GCC_VERSION}.tar.xz"
 LIBSTDCXX_ARCHIVE="${GCC_ARCHIVE}"
 BINUTILS_ARCHIVE="binutils-${BINUTILS_VERSION}.tar.xz"
 IASL_ARCHIVE="acpica-unix-${IASL_VERSION}.tar.gz"
-# CLANG toolchain FILE locations
-LLD_ARCHIVE="lld-${CLANG_VERSION}.src.tar.xz"
-LLVM_ARCHIVE="llvm-${CLANG_VERSION}.src.tar.xz"
-CLANG_ARCHIVE="clang-${CLANG_VERSION}.src.tar.xz"
-CRT_ARCHIVE="compiler-rt-${CLANG_VERSION}.src.tar.xz"
-CTE_ARCHIVE="clang-tools-extra-${CLANG_VERSION}.src.tar.xz"
-LLVMCMAKE_ARCHIVE="cmake-${CLANG_VERSION}.src.tar.xz"
-LIBUNWIND_ARCHIVE="libunwind-${CLANG_VERSION}.src.tar.xz"
-RUNTIMES_ARCHIVE="runtimes-${CLANG_VERSION}.src.tar.xz"
+# CLANG toolchain FILE location
+LLVM_ARCHIVE="llvm-project-${CLANG_VERSION}.src.tar.xz"
+
 CMAKE_ARCHIVE="cmake-${CMAKE_VERSION}.tar.gz"
 NASM_ARCHIVE="nasm-${NASM_VERSION}.tar.bz2"
 
@@ -86,25 +80,16 @@ MPC_BASE_URL="https://ftpmirror.gnu.org/mpc"
 GCC_BASE_URL="https://ftpmirror.gnu.org/gcc/gcc-${GCC_VERSION}"
 LIBSTDCXX_BASE_URL="${GCC_BASE_URL}"
 BINUTILS_BASE_URL="https://ftpmirror.gnu.org/binutils"
-IASL_BASE_URL="https://downloadmirror.intel.com/864114"
+IASL_BASE_URL="https://github.com/acpica/acpica/releases/download/${IASL_VERSION}"
 # CLANG toolchain archive locations
 LLVM_BASE_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${CLANG_VERSION}"
-CLANG_BASE_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${CLANG_VERSION}"
-CRT_BASE_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${CLANG_VERSION}"
-CTE_BASE_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${CLANG_VERSION}"
-LLVMCMAKE_BASE_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${CLANG_VERSION}"
-LLD_BASE_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${CLANG_VERSION}"
-LIBUNWIND_BASE_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${CLANG_VERSION}"
-RUNTIMES_BASE_URL="https://github.com/llvm/llvm-project/releases/download/llvmorg-${CLANG_VERSION}"
 CMAKE_BASE_URL="https://cmake.org/files/v${CMAKE_VERSION%.*}"
 NASM_BASE_URL="https://www.nasm.us/pub/nasm/releasebuilds/${NASM_VERSION}"
 
 ALL_ARCHIVES="$GMP_BASE_URL/$GMP_ARCHIVE $MPFR_BASE_URL/$MPFR_ARCHIVE $MPC_BASE_URL/$MPC_ARCHIVE \
 	$GCC_BASE_URL/$GCC_ARCHIVE $BINUTILS_BASE_URL/$BINUTILS_ARCHIVE $IASL_BASE_URL/$IASL_ARCHIVE \
-	$LLD_BASE_URL/$LLD_ARCHIVE $LLVM_BASE_URL/$LLVM_ARCHIVE $CLANG_BASE_URL/$CLANG_ARCHIVE \
-	$LLVMCMAKE_BASE_URL/$LLVMCMAKE_ARCHIVE $CRT_BASE_URL/$CRT_ARCHIVE $CTE_BASE_URL/$CTE_ARCHIVE \
-	$LIBUNWIND_BASE_URL/$LIBUNWIND_ARCHIVE $RUNTIMES_BASE_URL/$RUNTIMES_ARCHIVE \
-	$CMAKE_BASE_URL/$CMAKE_ARCHIVE $NASM_BASE_URL/$NASM_ARCHIVE $LIBSTDCXX_BASE_URL/$LIBSTDCXX_ARCHIVE"
+	$LLVM_BASE_URL/$LLVM_ARCHIVE $CMAKE_BASE_URL/$CMAKE_ARCHIVE \
+	$NASM_BASE_URL/$NASM_ARCHIVE $LIBSTDCXX_BASE_URL/$LIBSTDCXX_ARCHIVE"
 
 # GCC toolchain directories
 GMP_DIR="gmp-${GMP_VERSION}"
@@ -117,14 +102,7 @@ LIBSTDCXX_DIR="${GCC_DIR}"
 BINUTILS_DIR="binutils-${BINUTILS_VERSION}"
 IASL_DIR="acpica-unix-${IASL_VERSION}"
 # CLANG toolchain directories
-LLD_DIR="lld-${CLANG_VERSION}.src"
-LLVM_DIR="llvm-${CLANG_VERSION}.src"
-CLANG_DIR="clang-${CLANG_VERSION}.src"
-CRT_DIR="compiler-rt-${CLANG_VERSION}.src"
-CTE_DIR="clang-tools-extra-${CLANG_VERSION}.src"
-LLVMCMAKE_DIR="cmake-${CLANG_VERSION}.src"
-LIBUNWIND_DIR="libunwind-${CLANG_VERSION}.src"
-RUNTIMES_DIR="runtimes-${CLANG_VERSION}.src"
+LLVM_DIR="llvm-project-${CLANG_VERSION}.src"
 CMAKE_DIR="cmake-${CMAKE_VERSION}"
 NASM_DIR="nasm-${NASM_VERSION}"
 
@@ -245,8 +223,7 @@ searchtool()
 	fi
 	for i in "$1" "g$1" "gnu$1"; do
 		if [ -x "$(command -v "$i" 2>/dev/null)" ]; then
-			if [ "$(cat /dev/null | $i --version 2>&1 | grep -c "$search")" \
-			    -gt 0 ]; then
+			if [ "$($i --version 2>&1 < /dev/null | grep -c "$search")" -gt 0 ]; then
 				echo "$i"
 				return
 			fi
@@ -487,7 +464,7 @@ unpack_and_patch() {
 	archive="$(eval echo \$$package"_ARCHIVE")"
 	# shellcheck disable=SC2086
 	dir="$(eval echo \$$package"_DIR")"
-	test -d "${dir}" && test -f "${dir}/.unpack_success" || (
+	if ! { test -d "${dir}" && test -f "${dir}/.unpack_success"; }; then
 		printf " * "$archive"\n"
 		FLAGS=zxf
 		suffix=$(echo "$archive" | sed 's,.*\.,,')
@@ -509,7 +486,7 @@ unpack_and_patch() {
 			}
 		done
 		touch "${dir}/.unpack_success"
-	)
+	fi
 }
 
 fn_exists()
@@ -813,7 +790,7 @@ bootstrap_GCC() {
 		--with-mpfr="$DESTDIR$TARGETDIR" \
 		--with-mpc="$DESTDIR$TARGETDIR" \
 		--with-pkgversion="coreboot bootstrap v$CROSSGCC_VERSION" \
-		&& \
+		|| exit 1
 	# shellcheck disable=SC2086
 	$MAKE $JOBS BOOT_CFLAGS="$HOSTCFLAGS" BUILD_CONFIG="" bootstrap && \
 	$MAKE	install-gcc \
@@ -908,10 +885,10 @@ build_LIBSTDCXX() {
 	configure_GCC \
 		--with-gxx-include-dir="${LIBSTDCXX_INCLUDE_PATH}/coreboot-${TARGETARCH}/include/" \
 		--with-sysroot="${LIBSTDCXX_INCLUDE_PATH}/" && \
-	mkdir -p gcc/$TARGETARCH && \
+	mkdir -p gcc/$TARGETARCH || exit 1
 	# shellcheck disable=SC2086
 	$MAKE $JOBS CFLAGS_FOR_BUILD="$HOSTCFLAGS" all-target-libgcc && \
-	$MAKE install-target-libgcc DESTDIR="$DESTDIR" && \
+	$MAKE install-target-libgcc DESTDIR="$DESTDIR" || exit 1
 	# shellcheck disable=SC2086
 	$MAKE $JOBS CFLAGS_FOR_BUILD="$HOSTCFLAGS" all-target-libstdc++-v3 && \
 	$MAKE install-target-libstdc++-v3 DESTDIR="$DESTDIR" || touch .failed
@@ -944,16 +921,6 @@ build_IASL() {
 }
 
 build_LLVM() {
-
-	ln -nsf "$LLD_DIR" ../lld
-	ln -nsf "$LLVM_DIR" ../llvm
-	ln -nsf "$CLANG_DIR" ../clang
-	ln -nsf "$CTE_DIR" ../clang-tools-extra
-	ln -nsf "$CRT_DIR" ../compiler-rt
-	ln -nsf "$LLVMCMAKE_DIR" ../cmake
-	ln -nsf "$LIBUNWIND_DIR" ../libunwind
-	ln -nsf "$RUNTIMES_DIR" ../runtimes
-
 	$CMAKE -G "Unix Makefiles" \
 		-DCMAKE_INSTALL_PREFIX="$DESTDIR$TARGETDIR" \
 		-DCLANG_VENDOR="coreboot toolchain v$CROSSGCC_VERSION - " \
@@ -964,7 +931,7 @@ build_LLVM() {
 		-DCMAKE_BUILD_TYPE=Release \
 		-DLLVM_TARGETS_TO_BUILD="AArch64;ARM;PowerPC;RISCV;X86" \
 		-DLLVM_ENABLE_RUNTIMES="compiler-rt" \
-		../llvm || touch .failed
+		../${LLVM_DIR}/llvm || touch .failed
 	# shellcheck disable=SC2086
 	$MAKE $JOBS || touch .failed
 	$MAKE install || touch .failed
@@ -975,7 +942,7 @@ build_LLVM() {
 build_CMAKE() {
 	CC="$(hostcc host)" CXX="$(hostcxx host)" CFLAGS="$HOSTCFLAGS" \
 	../${CMAKE_DIR}/configure \
-		--prefix="$TARGETDIR" || touch .failed
+		--prefix="$TARGETDIR" --parallel="$THREADS" || touch .failed
 	# shellcheck disable=SC2086
 	$MAKE $JOBS || touch .failed
 	$MAKE install DESTDIR=$DESTDIR || touch .failed
@@ -1087,7 +1054,8 @@ case "$TARGETARCH" in
 				TARGET_BINUTILS_OPTIONS="$TARGET_BINUTILS_OPTIONS --with-isa-spec=${RISCV_ISA_SPEC}";;
 	powerpc64*-linux*)	;;
 	i386*)			TARGETARCH=i386-elf;;
-	arm*)			TARGETARCH=arm-eabi;;
+	arm*)			TARGETARCH=arm-eabi
+				TARGET_GCC_OPTIONS="$TARGET_GCC_OPTIONS --with-multilib-list=rmprofile";;
 	aarch64*)		TARGETARCH=aarch64-elf;;
 	nds32le-elf)		;;
 	*)			printf "${red}WARNING: Unsupported architecture $TARGETARCH.${NC}\n\n"; ;;
@@ -1109,7 +1077,7 @@ case "$PACKAGE" in
 	CLANG|clang)
 		NAME="LLVM clang"
 		LLVM_VERSION=${CLANG_VERSION}
-		PACKAGES="CMAKE LLVM CLANG CRT CTE LLVMCMAKE LLD LIBUNWIND RUNTIMES"
+		PACKAGES="CMAKE LLVM"
 		CMAKE=${DESTDIR}${TARGETDIR}/bin/cmake
 		;;
 	IASL|iasl)
@@ -1303,11 +1271,8 @@ if [ -z "${LANGUAGES}" ]; then
 			printf "stalled, you can point this script to the matching version through\n"
 			printf "the \`CC\` and \`CXX\` environment variables.\n\n"
 
-			printf "e.g. on Ubuntu 14.04, if \`gcc\` is \`gcc-4.8\`:\n"
-			printf "    apt-get install gnat-4.8 && make crossgcc\n\n"
-
-			printf "on Ubuntu 16.04, if \`gcc\` is \`gcc-5\`:\n"
-			printf "    apt-get install gnat-5 && make crossgcc\n"
+			printf "on Ubuntu 26.04, if \`gcc\` is \`gcc-15\`:\n"
+			printf "    apt-get install gnat-15 && make crossgcc\n"
 		fi
 		timeout 30
 		LANGUAGES="${DEFAULT_LANGUAGES}"

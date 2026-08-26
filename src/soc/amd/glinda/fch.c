@@ -17,6 +17,7 @@
 #include <soc/i2c.h>
 #include <soc/smi.h>
 #include <soc/southbridge.h>
+#include <soc/soc_util.h>
 #include <static.h>
 #include "chip.h"
 
@@ -138,8 +139,13 @@ static void cgpll_clock_gate_init(void)
 	t = misc_read32(MISC_CLKGATEDCNTL);
 	t |= ALINKCLK_GATEOFFEN;
 	t |= BLINKCLK_GATEOFFEN;
-	t |= XTAL_PAD_S0I3_TURNOFF_EN;
-	t |= XTAL_PAD_S3_TURNOFF_EN;
+	if (CONFIG(SOC_AMD_ACP_KEEP_RUNNING_IN_S0IX))
+		t &= ~XTAL_PAD_S0I3_TURNOFF_EN;
+	else
+		t |= XTAL_PAD_S0I3_TURNOFF_EN;
+	if (!CONFIG(SOC_AMD_ACP_KEEP_RUNNING_IN_S3))
+		t |= XTAL_PAD_S3_TURNOFF_EN;
+
 	t |= XTAL_PAD_S5_TURNOFF_EN;
 	misc_write32(MISC_CLKGATEDCNTL, t);
 
@@ -156,6 +162,8 @@ static void cgpll_clock_gate_init(void)
 
 void fch_init(void *chip_info)
 {
+	if (get_soc_type() == SOC_GLINDA)
+		set_resets_to_cold();
 	i2c_soc_init();
 	fch_init_acpi_ports();
 

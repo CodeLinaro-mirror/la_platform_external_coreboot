@@ -4,7 +4,6 @@
 #include <console/console.h>
 #include <cpu/intel/cpu_ids.h>
 #include <device/device.h>
-#include <device/pci_ops.h>
 #include <device/pci.h>
 #include <device/pci_ids.h>
 #include <drivers/usb/acpi/chip.h>
@@ -332,7 +331,7 @@ void platform_fsp_silicon_init_params_cb(FSPS_UPD *supd)
 		params->D3ColdEnable = CONFIG(D3COLD_SUPPORT);
 
 	params->UsbTcPortEn = config->UsbTcPortEn;
-	params->TcssAuxOri = config->TcssAuxOri;
+	params->TcssAuxOri = tcss_get_aux_orientation(config->tcss_ports);
 
 	/* Explicitly clear this field to avoid using defaults */
 	memset(params->IomTypeCPortPadCfg, 0, sizeof(params->IomTypeCPortPadCfg));
@@ -684,7 +683,7 @@ void platform_fsp_silicon_init_params_cb(FSPS_UPD *supd)
 	mainboard_silicon_init_params(params);
 
 	/* Runtime configuration of S0ix */
-	config->s0ix_enable = get_uint_option("s0ix_enable", config->s0ix_enable);
+	config->s0ix_enable = cse_get_s0ix_enable_state(config->s0ix_enable);
 }
 
 /*

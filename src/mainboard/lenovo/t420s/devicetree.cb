@@ -47,9 +47,9 @@ chip northbridge/intel/sandybridge
 			# Set max SATA speed to 6.0 Gb/s
 			register "sata_interface_speed_support" = "0x3"
 
-			register "gen1_dec" = "0x7c1601"
-			register "gen2_dec" = "0x0c15e1"
-			register "gen4_dec" = "0x0c06a1"
+			register "gen1_dec" = "LPC_IO(0x1600, 0x80)"
+			register "gen2_dec" = "LPC_IO(0x15e0, 0x10)"
+			register "gen4_dec" = "LPC_IO(0x6a0, 0x10)"
 
 			register "pcie_hotplug_map" = "{ 0, 0, 0, 1, 0, 0, 0, 0 }"
 
@@ -100,7 +100,7 @@ chip northbridge/intel/sandybridge
 			device ref pci_bridge off end # PCI bridge
 			device ref lpc on
 				chip ec/lenovo/pmh7
-					device pnp ff.1 on end # dummy
+					device pnp 15e0.0 alias pmh7 on end
 					register "backlight_enable" = "true"
 					register "dock_event_enable" = "true"
 				end
@@ -110,7 +110,7 @@ chip northbridge/intel/sandybridge
 				end
 
 				chip ec/lenovo/h8
-					device pnp ff.2 on # dummy
+					device pnp 62.0 alias lenovo_ec on
 						io 0x60 = 0x62
 						io 0x62 = 0x66
 						io 0x64 = 0x1600
@@ -122,11 +122,10 @@ chip northbridge/intel/sandybridge
 					register "config2" = "0xa0"
 					register "config3" = "0xe2"
 
-					register "has_keyboard_backlight" = "0"
-
 					register "beepmask0" = "0x02"
 					register "beepmask1" = "0x86"
-					register "has_power_management_beeps" = "1"
+					register "has_thinklight" = "true"
+					register "has_power_management_beeps" = "true"
 					register "event2_enable" = "0xff"
 					register "event3_enable" = "0xff"
 					register "event4_enable" = "0xf0"
@@ -145,7 +144,7 @@ chip northbridge/intel/sandybridge
 					register "bdc_gpio_lvl" = "0"
 				end
 				chip drivers/lenovo/hybrid_graphics
-					device pnp ff.f on end # dummy
+					device generic 0 alias hg_mux on end # dummy
 
 					register "detect_gpio" = "21"
 

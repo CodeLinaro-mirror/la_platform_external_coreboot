@@ -3,6 +3,7 @@
 #include <acpi/acpi.h>
 #include <boot/coreboot_tables.h>
 #include <bootmem.h>
+#include <bootmode.h>
 #include <bootstate.h>
 #include <cbmem.h>
 #include <console/console.h>
@@ -88,6 +89,7 @@ struct memory_range {
 static const EFI_GUID capsule_vendor_guid = {
 	0x711C703F, 0xC285, 0x4B10, { 0xA3, 0xB0, 0x36, 0xEC, 0xBD, 0x3C, 0x8B, 0xE2 }
 };
+static const EFI_GUID efi_global_variable_guid = EFI_GLOBAL_VARIABLE;
 static const EFI_GUID windows_ux_capsule_guid = WINDOWS_UX_CAPSULE_GUID;
 static const EFI_GUID edk2_capsule_on_disk_name_guid = {
 	0x98C80A4F, 0xE16B, 0x4D11, { 0x93, 0x9A, 0xAB, 0xE5, 0x61, 0x26, 0x3, 0x30 }
@@ -107,6 +109,23 @@ struct memory_range coalesce_buffer;
 static struct memory_range uefi_capsules[MAX_CAPSULES];
 static int uefi_capsule_count;
 
+static bool efi_is_disk_capsules_boot(void)
+{
+	struct region_device rdev;
+	uint64_t os_indications = 0;
+	uint32_t size = sizeof(os_indications);
+
+	if (smmstore_lookup_region(&rdev))
+		return false;
+
+	if (efi_fv_get_option(&rdev, &efi_global_variable_guid, "OsIndications",
+			      &os_indications, &size) != CB_SUCCESS)
+		return false;
+
+	return size == sizeof(os_indications) &&
+	       (os_indications & EFI_OS_INDICATIONS_FILE_CAPSULE_DELIVERY_SUPPORTED);
+}
+
 static bool is_data_block(const struct block_descr *block)
 {
 	return (block->len != 0);
@@ -120,6 +139,17 @@ static bool is_final_block(const struct block_descr *block)
 static void *map_range(uint64_t base, uint32_t len)
 {
 	static uint64_t last_mapping_base = UINT64_MAX;
+
+	if (ENV_X86_64) {
+		assert((base + len) <= (uint64_t)CONFIG_CPU_PT_ROM_MAP_GB * GiB);
+
+		if ((base + len) <= (uint64_t)CONFIG_CPU_PT_ROM_MAP_GB * GiB)
+			/* 64-bit code can access all of memory without any mapping. */
+			return (void *)(uintptr_t)base;
+		else
+			/* For developers: Consider increasing CONFIG_CPU_PT_ROM_MAP_GB. */
+			die("capsules: memory range map request can't be satisfied.\n");
+	}
 
 	/* Using MMCONF should be safe as long as we don't do any device
 	   initialization during parsing of capsules and don't forget to call
@@ -665,6 +695,19 @@ void efi_parse_capsules(void)
 	   to be necessary in practice. */
 	enum { MAX_CAPSULE_BLOCKS = MAX_CAPSULES };
 
+	static bool once;
+	if (!once) {
+		once = true;
+	} else {
+		printk(BIOS_DEBUG, "capsules: already parsed, skipping.\n");
+		return;
+	}
+
+	if (CONFIG(DRIVERS_EFI_CAPSULE_ON_DISK_SUPPORT) && efi_is_disk_capsules_boot()) {
+		set_boot_mode(LB_BOOT_MODE_FLASH_UPDATE);
+		return;
+	}
+
 	struct region_device rdev;
 	if (smmstore_lookup_region(&rdev)) {
 		printk(BIOS_INFO, "capsules: no SMMSTORE region, no update capsules.\n");
@@ -676,7 +719,8 @@ void efi_parse_capsules(void)
 		       IORESOURCE_FIXED | IORESOURCE_STORED | IORESOURCE_ASSIGNED |
 		       IORESOURCE_CACHEABLE, BM_MEM_RAM);
 
-	init_pae_pagetables(&pae_page_tables);
+	if (ENV_X86_32)
+		init_pae_pagetables(&pae_page_tables);
 
 	/* Blocks are collected here when traversing CapsuleUpdateData*
 	   variables, duplicates are skipped. */
@@ -735,9 +779,12 @@ void efi_parse_capsules(void)
 		       coalesce_buffer.base);
 		coalesce_capsules(block_chain, (void *)(uintptr_t)coalesce_buffer.base);
 	}
+	if (uefi_capsule_count > 0)
+		set_boot_mode(LB_BOOT_MODE_FLASH_UPDATE);
 
 exit:
-	paging_disable_pae();
+	if (ENV_X86_32)
+		paging_disable_pae();
 	memranges_teardown(&memory_map);
 }
 
@@ -791,12 +838,12 @@ BOOT_STATE_INIT_ENTRY(BS_DEV_INIT, BS_ON_EXIT, parse_capsules, NULL);
 static void enable_capsule_smi(void *unused)
 {
 	uint32_t ret;
-
+	const bool supported = get_boot_mode() == LB_BOOT_MODE_FLASH_UPDATE;
 	ret = call_smm(APM_CNT_SMMSTORE, SMMSTORE_CMD_USE_FULL_FLASH,
-		       (void *)(uintptr_t)uefi_capsule_count);
+		       (void *)(uintptr_t)supported);
 
 	printk(BIOS_INFO, "%sabled capsule update SMI handler\n",
 	       ret == SMMSTORE_RET_SUCCESS ? "En" : "Dis");
 }
 
-BOOT_STATE_INIT_ENTRY(BS_POST_DEVICE, BS_ON_ENTRY, enable_capsule_smi, NULL);
+BOOT_STATE_INIT_ENTRY(BS_PAYLOAD_BOOT, BS_ON_ENTRY, enable_capsule_smi, NULL);

@@ -22,6 +22,9 @@ void variant_update_soc_chip_config(struct soc_intel_pantherlake_config *config)
 		config->cnvi_wifi_core = true;
 		config->cnvi_bt_core = true;
 
+		if (fw_config_probe(FW_CONFIG(CELLULAR, CELLULAR_PCIE)))
+			config->cnvi_wwan_coex = true;
+
 		if (fw_config_probe(FW_CONFIG(AUDIO, AUDIO_MAX98360_ALC5682I_I2S)) ||
 			fw_config_probe(FW_CONFIG(AUDIO, AUDIO_ALC722_SNDW)) ||
 			fw_config_probe(FW_CONFIG(AUDIO, AUDIO_ALC721_SNDW))) {
@@ -51,9 +54,11 @@ void variant_update_soc_chip_config(struct soc_intel_pantherlake_config *config)
      * | with WOT disabled | with WOT disabled|                 |                            |
      * +===================+==================+=================+============================+
      */
-	if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_I2C))) {
+	if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_I2C)) ||
+		fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_I2C_ELAN_REX))) {
 		config->thc_mode[0] = THC_HID_I2C_MODE;
-	} else if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI))) {
+	} else if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI)) ||
+		fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI_ELAN_REX))) {
 		config->thc_mode[0] = THC_HID_SPI_MODE;
 	} else if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_GSPI))) {
 		config->serial_io_gspi_mode[PchSerialIoIndexGSPI0] = PchSerialIoPci;
@@ -72,6 +77,14 @@ void variant_update_soc_chip_config(struct soc_intel_pantherlake_config *config)
 			 * THC0 to low power state because no connected device is found.
 			 */
 			config->thc_mode[0] = THC_HID_I2C_MODE;
+	}
+
+	/* x1 Slot */
+	if (fw_config_probe(FW_CONFIG(SD, SD_GENSYS))) {
+		uint8_t flags = config->pcie_rp[PCIE_RP(3)].flags;
+		flags &= ~(PCIE_RP_CLK_REQ_DETECT | PCIE_RP_CLK_REQ_UNUSED);
+		flags |= PCIE_RP_CLK_SRC_UNUSED;
+		config->pcie_rp[PCIE_RP(3)].flags = flags;
 	}
 }
 

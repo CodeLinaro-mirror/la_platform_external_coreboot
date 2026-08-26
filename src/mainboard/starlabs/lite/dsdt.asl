@@ -7,7 +7,7 @@ DefinitionBlock(
 	ACPI_DSDT_REV_2,
 	OEM_ID,
 	ACPI_TABLE_CREATOR,
-	0x20110725
+	COREBOOT_OEM_REVISION
 )
 {
 	#include <acpi/dsdt_top.asl>
@@ -25,22 +25,10 @@ DefinitionBlock(
 		#include <drivers/intel/gma/acpi/default_brightness_levels.asl>
 
 		/* PS/2 Keyboard */
-		#include <drivers/pc80/pc/ps2_controller.asl>
+		#include <drivers/pc80/pc/ps2_keyboard.asl>
 	}
 
 	#include <southbridge/intel/common/acpi/sleepstates.asl>
-
-	/* Star Labs EC */
-	#include <ec/starlabs/merlin/acpi/ec.asl>
-
-	Scope (\_SB)
-	{
-		/* HID Driver */
-		#include <ec/starlabs/merlin/acpi/hid.asl>
-
-		/* Suspend Methods */
-		#include <ec/starlabs/merlin/acpi/suspend.asl>
-	}
 
 	#include "acpi/mainboard.asl"
 }

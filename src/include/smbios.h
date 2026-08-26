@@ -104,6 +104,7 @@ unsigned int smbios_processor_family(struct cpuid_result res);
 unsigned int smbios_cache_error_correction_type(u8 level);
 unsigned int smbios_cache_sram_type(void);
 unsigned int smbios_cache_conf_operation_mode(u8 level);
+u8 smbios_cache_speed(u8 level);
 
 /* Used by mainboard to add port information of type 8 */
 struct port_information;
@@ -123,6 +124,7 @@ int smbios_write_type8(unsigned long *current, int *handle,
 
 #define BIOS_EXT1_CHARACTERISTICS_ACPI		(1 << 0)
 #define BIOS_EXT2_CHARACTERISTICS_TARGET	(1 << 2)
+#define BIOS_EXT2_CHARACTERISTICS_UEFI_SUPPORT	(1 << 3)
 
 #define BIOS_MEMORY_ECC_SINGLE_BIT_CORRECTING	(1 << 3)
 #define BIOS_MEMORY_ECC_DOUBLE_BIT_CORRECTING	(1 << 4)

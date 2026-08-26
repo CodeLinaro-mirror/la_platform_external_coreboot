@@ -14,13 +14,12 @@ chip soc/intel/alderlake
 	register "eist_enable" = "true"
 
 	# Enable C6 DRAM
-	register "enable_c6dram" = "1"
+	register "enable_c6dram" = "true"
 
 	# Thermal
 	register "tcc_offset" = "8"
 
 	device domain 0 on
-		device ref system_agent on end
 		device ref igpu on
 			# DDIA is eDP, DDIB is HDMI
 			register "ddi_portA_config" = "1"
@@ -65,16 +64,15 @@ chip soc/intel/alderlake
 			register "serial_io_i2c_mode[PchSerialIoIndexI2C1]" = "PchSerialIoPci"
 		end
 
-		device ref heci1 on end
 		device ref sata on
 			register "sata_salp_support" = "1"
 			register "sata_ports_enable[1]" = "1" # SSD1
 			register "sata_ports_dev_slp[1]" = "1"
 		end
 		device ref pch_espi on
-			register "gen1_dec" = "0x00040069" # EC PM channel
-			register "gen2_dec" = "0x00fc0e01" # AP/EC command
-			register "gen3_dec" = "0x00fc0f01" # AP/EC debug
+			register "gen1_dec" = "LPC_IO(0x68, 0x8)"    # EC PM channel
+			register "gen2_dec" = "LPC_IO(0xe00, 0x100)" # AP/EC command
+			register "gen3_dec" = "LPC_IO(0xf00, 0x100)" # AP/EC debug
 			chip drivers/pc80/tpm
 				device pnp 0c31.0 on end
 			end
@@ -88,6 +86,5 @@ chip soc/intel/alderlake
 			register "pch_hda_idisp_link_tmode" = "HDA_TMODE_8T"
 		end
 		device ref smbus on end
-		device ref fast_spi on end
 	end
 end

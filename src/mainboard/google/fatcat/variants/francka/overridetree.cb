@@ -38,6 +38,7 @@ chip soc/intel/pantherlake
 	register "usb3_ports[0]" = "USB3_PORT_DEFAULT(OC0)" # USB3.2 x1 Type-A Con #0
 	register "usb3_ports[1]" = "USB3_PORT_DEFAULT(OC0)" # USB3.2 x1 Type-A Con #1
 
+	register "tcss_ports[0]" = "TCSS_PORT_EMPTY_CC1"
 	register "tcss_ports[2]" = "TCSS_PORT_DEFAULT(OC_SKIP)"
 	register "tcss_ports[3]" = "TCSS_PORT_DEFAULT(OC_SKIP)"
 
@@ -49,9 +50,6 @@ chip soc/intel/pantherlake
 	register "ddi_ports_config" = "{
                 [DDI_PORT_A] = DDI_ENABLE_HPD,
         }"
-
-	# TCSS USB3
-	register "tcss_aux_ori" = "1"
 
 	# Enable CNVi Wi-Fi and Bluetooth
 	register "cnvi_wifi_core" = "true"
@@ -79,8 +77,8 @@ chip soc/intel/pantherlake
 	#| I2C4              | Touchscreen, Touchpad     |
 	#+-------------------+---------------------------+
 	register "common_soc_config" = "{
-		/* Render OEM footer logo 100px above from the edge */
-		.logo_bottom_margin = 100,
+		/* Render OEM footer logo 200px above from the edge */
+		.logo_bottom_margin = 200,
 		.chipset_lockdown = CHIPSET_LOCKDOWN_COREBOOT,
 		.i2c[1] = {
 			.early_init = 1,
@@ -281,7 +279,6 @@ chip soc/intel/pantherlake
 			end
 		end # M.2 SSD
 
-		device ref smbus on end
 		device ref hda on
 			probe AUDIO AUDIO_ALC256M_CG_HDA
 			probe AUDIO AUDIO_ALC721_SNDW

@@ -1,17 +1,18 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 #include <acpi/acpi.h>
+#include <assert.h>
 #include <console/console.h>
 #include <device/device.h>
 #include <device/pnp.h>
 #include <ec/acpi/ec.h>
+#include <static.h>
 #include <stdio.h>
 #include <string.h>
 #include <smbios.h>
 #include <option.h>
 #include <pc80/keyboard.h>
 #include <types.h>
-
 #include "h8.h"
 #include "chip.h"
 
@@ -67,18 +68,58 @@ static void h8_charge_priority(enum battery battery)
 
 static void h8_sticky_fn(int on)
 {
-	if (on)
+	if (on) {
 		ec_set_bit(0x0, 3);
-	else
+		if (CONFIG(H8_HAS_FNLOCK_LED))
+			ec_set_bit(0x3, 4);
+	} else {
 		ec_clr_bit(0x0, 3);
+		if (CONFIG(H8_HAS_FNLOCK_LED))
+			ec_clr_bit(0x3, 4);
+	}
 }
 
-static void f1_to_f12_as_primary(int on)
+/*
+ * Stock BIOS uses bits 2-3 in 0x09 for this option.
+ * Bit 3 in 0x3b is only used by physical Fn+Esc toggle!
+ */
+static void h8_f1_to_f12_as_primary(int on)
 {
-	if (on)
-		ec_set_bit(0x3b, 3);
-	else
-		ec_clr_bit(0x3b, 3);
+	if (on) {
+		ec_set_bit(0x09, 2);
+		ec_clr_bit(0x09, 3);
+	} else {
+		ec_set_bit(0x09, 3);
+		ec_clr_bit(0x09, 2);
+	}
+}
+
+u8 h8_build_id_and_function_spec_version(char *buf, u8 buf_len)
+{
+	static char str[16 + 1]; /* 16 ASCII chars + \0 */
+	u8 i, c;
+
+	if (!str[0]) {
+		/* Build ID */
+		for (i = 0; i < 8; i++) {
+			c = ec_read(H8_EC_BUILD_ID + i);
+			if (c < 0x20 || c > 0x7f) {
+				i = snprintf(str, sizeof(str), "*INVALID");
+				break;
+			}
+			str[i] = c;
+		}
+
+		/* Lenovo EC firmware function specification version */
+		i += snprintf(str + i, sizeof(str) - i, "-%u.%u",
+			ec_read(H8_EC_FUNC_MAJOR_VER), ec_read(H8_EC_FUNC_MINOR_VER));
+	} else
+		i = strlen(str);
+
+	i = MIN(buf_len, i);
+	memcpy(buf, str, i);
+
+	return i;
 }
 
 static void h8_log_ec_version(void)
@@ -90,8 +131,8 @@ static void h8_log_ec_version(void)
 	len = h8_build_id_and_function_spec_version(ecfw, sizeof(ecfw) - 1);
 	ecfw[len] = 0;
 
-	fwvh = ec_read(0xe9);
-	fwvl = ec_read(0xe8);
+	fwvh = ec_read(H8_EC_FIRMWARE_MAJOR_VER);
+	fwvl = ec_read(H8_EC_FIRMWARE_MINOR_VER);
 
 	printk(BIOS_INFO, "H8: EC Firmware ID %s, Version %d.%d%d%c\n", ecfw,
 	       fwvh >> 4, fwvh & 0x0f, fwvl >> 4, 0x41 + (fwvl & 0xf));
@@ -162,30 +203,6 @@ int h8_ultrabay_device_present(void)
 	return ec_read(H8_STATUS1) & 0x5 ? 0 : 1;
 }
 
-u8 h8_build_id_and_function_spec_version(char *buf, u8 buf_len)
-{
-	u8 i, c;
-	char str[16 + 1]; /* 16 ASCII chars + \0 */
-
-	/* Build ID */
-	for (i = 0; i < 8; i++) {
-		c = ec_read(0xf0 + i);
-		if (c < 0x20 || c > 0x7f) {
-			i = snprintf(str, sizeof(str), "*INVALID");
-			break;
-		}
-		str[i] = c;
-	}
-
-	/* EC firmware function specification version */
-	i += snprintf(str + i, sizeof(str) - i, "-%u.%u", ec_read(0xef), ec_read(0xeb));
-
-	i = MIN(buf_len, i);
-	memcpy(buf, str, i);
-
-	return i;
-}
-
 #if CONFIG(GENERATE_SMBIOS_TABLES)
 static void h8_smbios_strings(struct device *dev, struct smbios_type11 *t)
 {
@@ -209,6 +226,15 @@ static const char *h8_acpi_name(const struct device *dev)
 }
 #endif
 
+static void h8_read_resources(struct device *dev)
+{
+	static const u16 ports[] = {0x60, 0x64, 0x62, 0x66, 0x1600, 0x1604, 0x1602, 0x1606};
+	for (int i = 0; i < ARRAY_SIZE(ports); i++)
+		fixed_io_range_flags(dev, ports[i], ports[i], 1, IORESOURCE_ASSIGNED);
+
+	fixed_io_range_flags(dev, 0x1610, 0x1610, 16, IORESOURCE_ASSIGNED);
+}
+
 struct device_operations h8_dev_ops = {
 #if CONFIG(GENERATE_SMBIOS_TABLES)
 	.get_smbios_strings = h8_smbios_strings,
@@ -217,15 +243,100 @@ struct device_operations h8_dev_ops = {
 	.acpi_fill_ssdt = h8_ssdt_generator,
 	.acpi_name = h8_acpi_name,
 #endif
+	.read_resources	= h8_read_resources,
+	.set_resources	= noop_set_resources,
 	.init = h8_init,
 };
 
 void __weak h8_mb_init(void){ /* NOOP */ }
 
+/* Returns true when thinklight is supported */
+bool h8_has_thinklight(void)
+{
+	const struct device *dev = DEV_PTR(lenovo_ec);
+	assert(dev && dev->chip_info);
+	const struct ec_lenovo_h8_config *conf = dev ? dev->chip_info : NULL;
+
+	return conf && conf->has_thinklight;
+}
+
+/* Determine keyboard backlight support from devicetree + EC query */
+bool h8_kb_backlight_supported(void)
+{
+	const struct device *dev = DEV_PTR(lenovo_ec);
+	assert(dev && dev->chip_info);
+	const struct ec_lenovo_h8_config *conf = dev ? dev->chip_info : NULL;
+
+	if (!conf || !conf->has_keyboard_backlight)
+		return false;
+
+	return ec_read(0x34) & 0x40;
+}
+
+u8 h8_illumination_default(void)
+{
+	const bool has_thinklight = h8_has_thinklight();
+	const bool has_kb_backlight = h8_kb_backlight_supported();
+
+	if (has_thinklight && has_kb_backlight)
+		return KIC_BOTH;
+	if (has_thinklight)
+		return KIC_THINKLIGHT;
+	if (has_kb_backlight)
+		return KIC_KEYBOARD;
+
+	return KIC_NONE;
+}
+
+/* User-set illumination option */
+static u8 h8_illumination_option(void)
+{
+	return get_uint_option("backlight", h8_illumination_default()) & 0x3;
+}
+
+bool h8_thinklight_active(void)
+{
+	if (!h8_has_thinklight())
+		return false;
+
+	u8 backlight = h8_illumination_option();
+	return backlight == KIC_BOTH || backlight == KIC_THINKLIGHT;
+}
+
+bool h8_kb_backlight_active(void)
+{
+	if (!h8_kb_backlight_supported())
+		return false;
+
+	u8 backlight = h8_illumination_option();
+	return backlight == KIC_BOTH || backlight == KIC_KEYBOARD;
+}
+
+/* Returns true when UWB is supported */
+bool h8_has_uwb(void)
+{
+	const struct device *dev = DEV_PTR(lenovo_ec);
+	assert(dev && dev->chip_info);
+	const struct ec_lenovo_h8_config *conf = dev ? dev->chip_info : NULL;
+
+	return conf && conf->has_uwb;
+}
+
+/* Returns true when power management beeps are supported */
+bool h8_has_power_management_beeps(void)
+{
+	const struct device *dev = DEV_PTR(lenovo_ec);
+	assert(dev && dev->chip_info);
+	const struct ec_lenovo_h8_config *conf = dev ? dev->chip_info : NULL;
+
+	return conf && conf->has_power_management_beeps;
+}
+
 static void h8_enable(struct device *dev)
 {
 	struct ec_lenovo_h8_config *conf = dev->chip_info;
 	u8 val;
+	u8 backlight;
 	u8 beepmask0, beepmask1, reg8;
 
 	dev->ops = &h8_dev_ops;
@@ -239,11 +350,12 @@ static void h8_enable(struct device *dev)
 	reg8 |= H8_CONFIG0_TC_ENABLE;
 	ec_write(H8_CONFIG0, reg8);
 
+	/* Program illumination mode from user option */
+	backlight = h8_illumination_option();
+
 	reg8 = conf->config1;
-	if (conf->has_keyboard_backlight) {
-		/* Default to both backlights */
-		reg8 = (reg8 & 0xf3) | ((get_uint_option("backlight", 0) & 0x3) << 2);
-	}
+	if (conf->has_thinklight || conf->has_keyboard_backlight)
+		reg8 = (reg8 & 0xf3) | (backlight << 2);
 	ec_write(H8_CONFIG1, reg8);
 	ec_write(H8_CONFIG2, conf->config2);
 	ec_write(H8_CONFIG3, conf->config3);
@@ -253,18 +365,18 @@ static void h8_enable(struct device *dev)
 	 * (Without this warm reboot leaves LEDs off)
 	 */
 	ec_write(H8_LED_CONTROL, H8_LED_CONTROL_ON | H8_LED_CONTROL_POWER_LED);
+	if (CONFIG(H8_HAS_LEDLOGO))
+		ec_write(H8_LED_CONTROL, H8_LED_CONTROL_ON | H8_LED_CONTROL_LOGO_LED);
 
 	beepmask0 = conf->beepmask0;
 	beepmask1 = conf->beepmask1;
 
-	if (conf->has_power_management_beeps) {
+	if (h8_has_power_management_beeps()) {
 		if (get_uint_option("power_management_beeps", 1) == 0) {
 			beepmask0 = 0x00;
 			beepmask1 = 0x00;
 		}
-	}
 
-	if (conf->has_power_management_beeps) {
 		if (get_uint_option("low_battery_beep", 1))
 			beepmask0 |= 2;
 		else
@@ -308,14 +420,14 @@ static void h8_enable(struct device *dev)
 	if (volume <= 0xff && !acpi_is_wakeup_s3())
 		ec_write(H8_VOLUME_CONTROL, volume);
 
-	val = (CONFIG(H8_SUPPORT_BT_ON_WIFI) || h8_has_bdc(dev)) &&
+	val = (CONFIG(H8_SUPPORT_BT_ON_WIFI) || h8_has_bdc()) &&
 		h8_bluetooth_nv_enable();
 	h8_bluetooth_enable(val);
 
-	val = h8_has_wwan(dev) && h8_wwan_nv_enable();
+	val = h8_has_wwan() && h8_wwan_nv_enable();
 	h8_wwan_enable(val);
 
-	if (conf->has_uwb)
+	if (h8_has_uwb())
 		h8_uwb_enable(get_uint_option("uwb", 1));
 
 	h8_fn_ctrl_swap(get_uint_option("fn_ctrl_swap", CONFIG(H8_FN_CTRL_SWAP)));
@@ -323,7 +435,7 @@ static void h8_enable(struct device *dev)
 	h8_sticky_fn(get_uint_option("sticky_fn", 0));
 
 	if (CONFIG(H8_HAS_PRIMARY_FN_KEYS))
-		f1_to_f12_as_primary(get_uint_option("f1_to_f12_as_primary", 1));
+		h8_f1_to_f12_as_primary(get_uint_option("f1_to_f12_as_primary", 1));
 
 	h8_charge_priority(get_uint_option("first_battery", PRIMARY_BATTERY));
 

@@ -7,6 +7,12 @@
 #ifndef _EC_STARLABS_EC_H
 #define _EC_STARLABS_EC_H
 
+#include <stdint.h>
+
+struct device;
+
+void merlin_fill_ssdt(const struct device *dev);
+
 /*
  * Define the expected value of the PNP base address that is fixed through
  * the BADRSEL register controlled within the EC domain by the EC Firmware.
@@ -109,6 +115,9 @@
 #define LED_NORMAL		0x00
 #define LED_REDUCED		0x01
 #define LED_OFF			0x02
+
+/* Adapter auto power-on */
+#define ADAPTER_AUTO_POWER_ON_DEFAULT	CONFIG(SYSTEM_TYPE_MINIPC)
 
 uint16_t ec_get_version(void);
 

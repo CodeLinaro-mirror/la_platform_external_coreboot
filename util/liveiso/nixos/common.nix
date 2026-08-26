@@ -8,13 +8,13 @@
 		<nixpkgs/nixos/modules/installer/cd-dvd/iso-image.nix>
 	];
 
-	system.stateVersion = "24.05";
+	system.stateVersion = "26.05";
 
 	isoImage = {
 		makeEfiBootable = true;
 		makeUsbBootable = true;
-		isoName = "${config.isoImage.isoBaseName}-${config.system.nixos.label}-${pkgs.stdenv.hostPlatform.system}.iso";
 	};
+	image.fileName = "${config.image.baseName}-${config.system.nixos.label}-${pkgs.stdenv.hostPlatform.system}.iso";
 
 	environment = {
 		variables = {
@@ -41,7 +41,6 @@
 		extraModulePackages = with config.boot.kernelPackages; [
 			acpi_call
 			chipsec
-			zfs
 		];
 		# Make programs more likely to work in low memory
 		# environments. The kernel's overcommit heustistics bite us
@@ -102,6 +101,7 @@
 
 	environment.systemPackages = with pkgs; [
 		acpica-tools
+		amd-debug-tools
 		btrfs-progs
 		bzip2
 		cabextract
@@ -120,12 +120,13 @@
 		exfat
 		f2fs-tools
 		flashprog
+		firestarter
 		fuse
 		fuse3
 		fwts
 		gptfdisk
-		gitAndTools.gitFull
-		gitAndTools.tig
+		gitFull
+		tig
 		gzip
 		hdparm
 		hexdump
@@ -157,13 +158,17 @@
 		phoronix-test-suite
 		powertop
 		psmisc
-		python3Full
+		python3
 		rsync
+		s-tui
 		screen
 		sdparm
 		smartmontools
 		socat
 		sshfs-fuse
+		stress
+		stress-ng
+		stressapptest
 		testdisk
 		tmate
 		tmux

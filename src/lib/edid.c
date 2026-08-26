@@ -24,7 +24,6 @@ struct edid_context {
 	int claims_one_point_three;
 	int claims_one_point_four;
 	int nonconformant_digital_display;
-	int nonconformant_extension;
 	int did_detailed_timing;
 	int has_name_descriptor;
 	int has_range_descriptor;
@@ -681,6 +680,11 @@ cea_hdmi_block(struct edid *out, unsigned char *x)
 	out->hdmi_monitor_detected = 1;
 
 	printk(BIOS_SPEW, " (HDMI)\n");
+
+	/* Source physical address requires 2 bytes beyond the 3-byte OUI. */
+	if (length < 5)
+		return;
+
 	printk(BIOS_SPEW,
 	       "    Source physical address %d.%d.%d.%d\n",
 	       x[4] >> 4, x[4] & 0x0f, x[5] >> 4, x[5] & 0x0f);
@@ -704,28 +708,42 @@ cea_hdmi_block(struct edid *out, unsigned char *x)
 	if (length > 6)
 		printk(BIOS_SPEW, "    Maximum TMDS clock: %dMHz\n", x[7] * 5);
 
-	/* XXX the walk here is really ugly, and needs to be length-checked */
+	/*
+	 * The rest of the HDMI VSDB contains optional latency and 3D-capability
+	 * fields accessed via a dynamically-growing byte offset `b`. Every
+	 * access is bounds-checked against `length` (the block's declared data
+	 * byte count) to prevent out-of-bounds reads on truncated or malformed
+	 * blocks.
+	 */
 	if (length > 7) {
 		int b = 0;
 
 		if (x[8] & 0x80) {
-			printk(BIOS_SPEW, "    Video latency: %d\n", x[9 + b]);
-			printk(BIOS_SPEW, "    Audio latency: %d\n", x[10 + b]);
+			if (10 + b <= length) {
+				printk(BIOS_SPEW, "    Video latency: %d\n", x[9 + b]);
+				printk(BIOS_SPEW, "    Audio latency: %d\n", x[10 + b]);
+			}
 			b += 2;
 		}
 
 		if (x[8] & 0x40) {
-			printk(BIOS_SPEW,
-				"    Interlaced video latency: %d\n", x[9 + b]);
-			printk(BIOS_SPEW,
-				"    Interlaced audio latency: %d\n",
-				x[10 + b]);
+			if (10 + b <= length) {
+				printk(BIOS_SPEW,
+					"    Interlaced video latency: %d\n", x[9 + b]);
+				printk(BIOS_SPEW,
+					"    Interlaced audio latency: %d\n",
+					x[10 + b]);
+			}
 			b += 2;
 		}
 
 		if (x[8] & 0x20) {
 			int mask = 0, formats = 0;
-			int len_xx, len_3d;
+			int len_xx = 0, len_3d = 0;
+
+			if (9 + b > length)
+				goto hdmi_done;
+
 			printk(BIOS_SPEW, "    Extended HDMI video details:\n");
 			if (x[9 + b] & 0x80)
 				printk(BIOS_SPEW, "      3D present\n");
@@ -753,6 +771,9 @@ cea_hdmi_block(struct edid *out, unsigned char *x)
 				printk(BIOS_SPEW, "      Base EDID image size is in units of 5cm\n");
 				break;
 			}
+
+			if (10 + b > length)
+				goto hdmi_done;
 			len_xx = (x[10 + b] & 0xe0) >> 5;
 			len_3d = (x[10 + b] & 0x1f) >> 0;
 			b += 2;
@@ -765,6 +786,8 @@ cea_hdmi_block(struct edid *out, unsigned char *x)
 
 			if (len_3d) {
 				if (formats) {
+					if (10 + b > length)
+						goto hdmi_done;
 					if (x[9 + b] & 0x01)
 						printk(BIOS_SPEW, "      Side-by-side 3D supported\n");
 					if (x[10 + b] & 0x40)
@@ -775,6 +798,8 @@ cea_hdmi_block(struct edid *out, unsigned char *x)
 				}
 				if (mask) {
 					int i;
+					if (10 + b > length)
+						goto hdmi_done;
 					printk(BIOS_SPEW,
 						"      3D VIC indices:");
 					/* worst bit ordering ever */
@@ -798,6 +823,7 @@ cea_hdmi_block(struct edid *out, unsigned char *x)
 				 */
 			}
 		}
+hdmi_done:
 		/* Tell static analysis we know index b is left unused. */
 		(void)b;
 	}
@@ -818,6 +844,12 @@ cea_block(struct edid *out, unsigned char *x)
 		cea_video_block(x);
 		break;
 	case 0x03:
+		/* The OUI is 3 bytes of data (x[1..3]); require at least 3
+		 * data bytes before reading to avoid an out-of-bounds access. */
+		if ((x[0] & 0x1f) < 3) {
+			printk(BIOS_SPEW, "  Vendor-specific data block (too short)\n");
+			break;
+		}
 		/* yes really, endianness lols */
 		oui = (x[3] << 16) + (x[2] << 8) + x[1];
 		printk(BIOS_SPEW, "  Vendor-specific data block, OUI %06x",
@@ -835,6 +867,12 @@ cea_block(struct edid *out, unsigned char *x)
 		break;
 	case 0x07:
 		printk(BIOS_SPEW, "  Extended tag: ");
+		/* The extended-tag code is the first data byte; the block
+		 * must declare at least 1 data byte before we read it. */
+		if ((x[0] & 0x1f) < 1) {
+			printk(BIOS_SPEW, "(too short)\n");
+			break;
+		}
 		switch (x[1]) {
 		case 0x00:
 			printk(BIOS_SPEW, "video capability data block\n");
@@ -896,6 +934,10 @@ parse_cea(struct edid *out, unsigned char *x, struct edid_context *c)
 	int offset = x[2];
 	unsigned char *detailed;
 
+	/* CEA extension block is exactly 128 bytes. Don't read past that. */
+	if (offset > 128)
+		offset = 128;
+
 	if (version >= 1)
 		do {
 			if (version == 1 && x[3] != 0)
@@ -912,8 +954,16 @@ parse_cea(struct edid *out, unsigned char *x, struct edid_context *c)
 				int i;
 				printk(BIOS_SPEW,
 					"%d bytes of CEA data\n", offset - 4);
-				for (i = 4; i < offset; i += (x[i] & 0x1f) + 1)
+				for (i = 4; i < offset;) {
+					int block_len = (x[i] & 0x1f) + 1;
+					/* A block may legitimately run past the DTD
+					   offset in non-conformant EDIDs; only stop it
+					   from reading past the 128-byte extension block. */
+					if (i + block_len > 128)
+						break;
 					cea_block(out, x + i);
+					i += block_len;
+				}
 			}
 
 			if (version >= 2) {
@@ -1271,9 +1321,9 @@ int set_display_mode(struct edid *edid, enum edid_modes mode)
  * Given a raw edid block, decode it into a form
  * that other parts of coreboot can use -- mainly
  * graphics bringup functions. The raw block is
- * required to be 128 bytes long, per the standard,
- * but we have no way of checking this minimum length.
- * We accept what we are given.
+ * required to be at least 128 bytes long per the
+ * standard; buffers shorter than that are rejected
+ * before any parsing begins.
  */
 int decode_edid(unsigned char *edid, int size, struct edid *out)
 {
@@ -1292,6 +1342,11 @@ int decode_edid(unsigned char *edid, int size, struct edid *out)
 
 	if (!edid) {
 		printk(BIOS_ERR, "No EDID found\n");
+		return EDID_ABSENT;
+	}
+
+	if (size < 128) {
+		printk(BIOS_ERR, "EDID buffer too short: %d bytes\n", size);
 		return EDID_ABSENT;
 	}
 
@@ -1633,9 +1688,20 @@ int decode_edid(unsigned char *edid, int size, struct edid *out)
 	 * by v1.3 and we are unlikely to use any EDID 2.0 panels, we ignore
 	 * that case now and can fix it when we need to use a real 2.0 panel.
 	 */
-	for (i = 128; i < size; i += 128)
-		c.nonconformant_extension +=
-				parse_extension(out, &edid[i], &c);
+	for (i = 128; i + 128 <= size; i += 128) {
+		struct edid saved_out = *out;
+		struct edid_context saved_c = c;
+
+		int err = parse_extension(out, &edid[i], &c);
+
+		if (err || !c.has_valid_checksum) {
+			printk(BIOS_WARNING,
+			       "EDID extension block %d failed validation. Ignoring it.\n",
+			       i / 128);
+			*out = saved_out;
+			c = saved_c;
+		}
+	}
 
 	if (c.claims_one_point_four) {
 		if (c.nonconformant_digital_display ||
@@ -1722,8 +1788,7 @@ int decode_edid(unsigned char *edid, int size, struct edid *out)
 				"\tHas descriptor blocks other than detailed timings\n");
 	}
 
-	if (c.nonconformant_extension ||
-	    !c.has_valid_checksum ||
+	if (!c.has_valid_checksum ||
 	    !c.has_valid_cvt ||
 	    !c.has_valid_year ||
 	    !c.has_valid_week ||
@@ -1734,10 +1799,6 @@ int decode_edid(unsigned char *edid, int size, struct edid *out)
 	    !c.manufacturer_name_well_formed) {
 		c.conformant = EDID_NOT_CONFORMANT;
 		printk(BIOS_ERR, "EDID block does not conform at all!\n");
-		if (c.nonconformant_extension)
-			printk(BIOS_ERR,
-				"\tHas %d nonconformant extension block(s)\n",
-			       c.nonconformant_extension);
 		if (!c.has_valid_checksum)
 			printk(BIOS_ERR, "\tBlock has broken checksum\n");
 		if (!c.has_valid_cvt)

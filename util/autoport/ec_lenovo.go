@@ -149,8 +149,8 @@ void mainboard_smi_sleep(u8 slp_typ)
 	Add_SPDX(ec, ASL, GPL2_only)
 	ec.WriteString("#include <ec/lenovo/h8/acpi/ec.asl>\n")
 
-	KconfigBool["EC_LENOVO_PMH7"] = true
-	KconfigBool["EC_LENOVO_H8"] = true
+	KconfigSelect["EC_LENOVO_PMH7"] = ""
+	KconfigSelect["EC_LENOVO_H8"] = ""
 
 	pmh := DevTreeNode{
 		Chip: "ec/lenovo/pmh7",
@@ -186,7 +186,7 @@ void mainboard_smi_sleep(u8 slp_typ)
 				},
 			},
 		},
-		Comment: "FIXME: has_keyboard_backlight, has_power_management_beeps, has_uwb",
+		Comment: "FIXME: has_thinklight, has_keyboard_backlight, has_power_management_beeps, has_uwb",
 		Registers: map[string]string{
 			"config0":   FormatHex8(ecs[0]),
 			"config1":   FormatHex8(ecs[1]),

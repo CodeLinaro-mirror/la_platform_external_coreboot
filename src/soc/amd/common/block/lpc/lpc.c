@@ -13,6 +13,7 @@
 #include <pc80/i8259.h>
 #include <amdblocks/acpi.h>
 #include <amdblocks/acpimmio.h>
+#include <amdblocks/acpimmio_map.h>
 #include <amdblocks/espi.h>
 #include <amdblocks/ioapic.h>
 #include <amdblocks/iomap.h>
@@ -90,8 +91,8 @@ static void lpc_init(struct device *dev)
 	 */
 	cmos_init(0);
 
-	/* Initialize i8259 pic */
-	setup_i8259();
+	if (!CONFIG(NO_PCAT_8259))
+		setup_i8259();
 
 	/* Initialize i8254 timers */
 	setup_i8254();
@@ -123,11 +124,24 @@ static void lpc_read_resources(struct device *dev)
 	/* Add a memory resource for the eSPI MMIO */
 	mmio_range(dev, idx++, SPI_BASE_ADDRESS + ESPI_OFFSET_FROM_BAR, 4 * KiB);
 
+	/* Add a memory resource for the eSPI1 MMIO */
+	if (CONFIG(SOC_AMD_COMMON_BLOCK_HAS_ESPI1))
+		mmio_range(dev, idx++, SPI_BASE_ADDRESS + ESPI1_OFFSET_FROM_BAR, 4 * KiB);
+
 	/* FCH IOAPIC */
 	mmio_range(dev, idx++, IO_APIC_ADDR, 4 * KiB);
 
 	/* HPET */
 	mmio_range(dev, idx++, HPET_BASE_ADDRESS, 4 * KiB);
+
+	/* FCH ACPIMMIO range */
+	mmio_range(dev, idx++, AMD_SB_ACPI_MMIO_ADDR, 0x2000);
+
+	/* FCH ALINK to AHB bridge and FCH AHB devices behind it */
+	mmio_range(dev, idx++, ALINK_AHB_ADDRESS, 0x20000);
+
+	/* FCH Watchdog */
+	mmio_range(dev, idx++, FCH_WATCHDOG_BASE, FCH_WATCHDOG_SIZE);
 
 	compact_resources(dev);
 }
@@ -160,7 +174,7 @@ static void configure_child_lpc_windows(struct device *dev, struct device *child
 		base = res->base;
 		end = resource_end(res);
 		printk(BIOS_DEBUG,
-			"Southbridge LPC decode:%s, base=0x%08x, end=0x%08x\n",
+			"FCH LPC decode:%s, base=0x%08x, end=0x%08x\n",
 			dev_path(child), base, end);
 		/* find a resource size */
 		switch (base) {
@@ -269,10 +283,26 @@ static void configure_child_espi_windows(struct device *child)
 	struct resource *res;
 
 	for (res = child->resource_list; res; res = res->next) {
-		if (res->flags & IORESOURCE_IO)
+		if (res->flags & IORESOURCE_IO) {
+			printk(BIOS_DEBUG,
+				"FCH eSPI IO decode:%s, base=0x%08llx, end=0x%08llx\n",
+				dev_path(child), res->base, res->base + res->size - 1);
 			espi_open_io_window(res->base, res->size);
-		else if (res->flags & IORESOURCE_MEM)
+		} else if (res->flags & IORESOURCE_MEM) {
+			/*
+			 * TPM range is decoded in a different register. It might be too late
+			 * to enable TPM decoding here, but better late than never.
+			 */
+			if (res->base == 0xfed40000) {
+				lpc_tpm_decode_spi();
+				continue;
+			}
+
+			printk(BIOS_DEBUG,
+				"FCH eSPI MMIO decode:%s, base=0x%08llx, end=0x%08llx\n",
+				dev_path(child), res->base, res->base + res->size - 1);
 			espi_open_mmio_window(res->base, res->size);
+		}
 	}
 }
 

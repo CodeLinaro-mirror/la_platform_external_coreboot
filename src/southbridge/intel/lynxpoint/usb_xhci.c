@@ -275,7 +275,7 @@ static void usb_xhci_init(struct device *dev)
 {
 	u32 reg32;
 	u8 *mem_base = usb_xhci_mem_base(dev);
-	struct southbridge_intel_lynxpoint_config *config = dev->chip_info;
+	const pch_config_t *config = dev->chip_info;
 
 	/* D20:F0:74h[1:0] = 00b (set D0 state) */
 	pci_update_config16(dev, XHCI_PWR_CTL_STS, ~PWR_CTL_SET_MASK, PWR_CTL_SET_D0);
@@ -337,6 +337,7 @@ static struct device_operations usb_xhci_ops = {
 	.read_resources		= pci_dev_read_resources,
 	.set_resources		= pci_dev_set_resources,
 	.enable_resources	= pci_dev_enable_resources,
+	.scan_bus		= scan_static_bus,
 	.init			= usb_xhci_init,
 	.ops_pci		= &pci_dev_ops_pci,
 };

@@ -1,4 +1,4 @@
-chip soc/intel/broadwell
+chip northbridge/intel/broadwell
 
 	# IGD Displays
 	register "gfx" = "GMA_STATIC_DISPLAYS(0)"
@@ -15,7 +15,7 @@ chip soc/intel/broadwell
 	register "ec_present" = "true"
 
 	chip cpu/intel/haswell
-		device cpu_cluster 0 on ops broadwell_cpu_bus_ops end
+		device cpu_cluster 0 on ops haswell_cpu_bus_ops end
 
 		register "s0ix_enable" = "true"
 	end
@@ -26,10 +26,10 @@ chip soc/intel/broadwell
 		device pci 02.0 on  end # vga controller
 		device pci 03.0 on  end # mini-hd audio
 
-		chip soc/intel/broadwell/pch
+		chip southbridge/intel/wildcatpoint
 			# EC range is 0x800-0x9ff
-			register "gen1_dec" = "0x00fc0801"
-			register "gen2_dec" = "0x00fc0901"
+			register "gen1_dec" = "LPC_IO(0x800, 0x100)"
+			register "gen2_dec" = "LPC_IO(0x900, 0x100)"
 
 			# EC_SMI is GPIO34
 			register "alt_gp_smi_en" = "0x0004"

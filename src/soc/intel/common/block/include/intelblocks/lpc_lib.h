@@ -25,6 +25,33 @@
 #define LPC_IOE_COMA_EN			(1 << 0)
 #define LPC_NUM_GENERIC_IO_RANGES	4
 
+#define LPC_GENERIC_IO_RANGE(n)		((((n) & 0x3) * 4) + 0x84)
+#define  LPC_LGIR_AMASK_MASK		(0xfc << 16)
+#define  LPC_LGIR_ADDR_MASK		0xfffc
+#define  LPC_LGIR_EN			(1 << 0)
+#define LPC_LGIR_MAX_WINDOW_SIZE	256
+
+/*
+ * Encode a LPC_GENx_DEC value from base address and window size.
+ * Size must be a power of two in [4, 256]; base must be aligned to size so
+ * AMASK yields a contiguous window [base, base + size).
+ */
+#define LPC_IO_INVALID(base, size) ( \
+	(__builtin_constant_p(base) && __builtin_constant_p(size)) && ( \
+		((size) < 4) || ((size) > LPC_LGIR_MAX_WINDOW_SIZE) || \
+		((size) & ((size) - 1)) || ((base) & ((size) - 1))))
+#define LPC_IO_CHECK(base, size) \
+	(sizeof(struct { \
+		_Static_assert(!LPC_IO_INVALID(base, size), \
+			"LPC_IO: size must be power of 2 in [4,256], base aligned to size"); \
+		int dummy; \
+	}) * 0)
+
+#define LPC_IO(base, size) ( \
+	LPC_IO_CHECK(base, size) + ( \
+	((LPC_LGIR_AMASK_MASK) & (((size) - 1) << 16)) | \
+	((base) & LPC_LGIR_ADDR_MASK) | LPC_LGIR_EN))
+
 /* LPC PCR configuration */
 #define PCR_LPC_PRC			0x341c
 #define PCR_LPC_CCE_EN			0xf

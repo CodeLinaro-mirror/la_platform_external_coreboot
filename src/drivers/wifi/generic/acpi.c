@@ -9,7 +9,6 @@
 #include <sar.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <wrdd.h>
 
 #include "chip.h"
 #include "wifi.h"
@@ -144,6 +143,58 @@ static void wifi_dsm_unii4_control_enable(void *args)
 	struct dsm_profile *dsm_config = (struct dsm_profile *)args;
 
 	acpigen_write_return_integer(dsm_config->unii_4);
+}
+
+/*
+ * Function 8: Device for Indoor Use Only
+ * Indoor control bits, per country or region.
+ *
+ * Bit 0 - EU - U-NII-1/5.2 GHz
+ * Bit 1 - Japan - U-NII-1/5.2 GHz
+ * Bit 2 - China Mainland - U-NII-1/5.2 GHz
+ * Bit 3 - USA - U-NII-4/5.9 GHz
+ * Bit 4 - WW - U-NII-1/5.2 GHz (any country, except where U-NII-1 is not allowed)
+ * Bit 5 - Canada - U-NII-4/5.9 GHz
+ * Bit 6 - Indoor devices exclusively sold for use in US and Canada:
+ *         enable indoor use in USA/Canada in U-NII-4 Active mode
+ *         (ignores the other U-NII-4 bits of this function for USA/Canada)
+ * 0 - No override; use device settings
+ * 1 - Enable for indoors only
+ *
+ * Bits 31:7 - Reserved (shall be set to zeroes)
+ */
+static void wifi_dsm_device_for_indoor_use(void *args)
+{
+	struct dsm_profile *dsm_config = (struct dsm_profile *)args;
+
+	acpigen_write_return_integer(dsm_config->indoor_use_only);
+}
+
+/*
+ * Function 9: Selectively Wi-Fi Bands
+ * Ability to force disable selectively Wi-Fi bands per platform.
+ *
+ * Bit 0  - 2.4 GHz
+ * Bit 1  - 5.2 GHz
+ * Bit 2  - 5.3 GHz
+ * Bit 3  - 5.5 GHz
+ * Bit 4  - 5.8 GHz
+ * Bit 5  - 5.9 GHz
+ * Bit 6  - 6.2 GHz
+ * Bit 7  - 6.5 GHz
+ * Bit 8  - 6.6 GHz
+ * Bit 9  - 6.8 GHz
+ * Bit 10 - 7.0 GHz
+ * 0 - Controlled by NIC
+ * 1 - Force disable the corresponding band
+ *
+ * Bits 31:11 - Reserved (shall be set to zeroes)
+ */
+static void wifi_dsm_disable_wifi_bands(void *args)
+{
+	struct dsm_profile *dsm_config = (struct dsm_profile *)args;
+
+	acpigen_write_return_integer(dsm_config->disable_wifi_bands);
 }
 
 /*
@@ -346,8 +397,8 @@ static void (*wifi_dsm_callbacks[])(void *) = {
 	wifi_dsm_uart_configurations,		/* Function 5 */
 	wifi_dsm_ukrane_russia_11ax_enable,	/* Function 6 */
 	wifi_dsm_unii4_control_enable,		/* Function 7 */
-	NULL,					/* Function 8 */
-	NULL,					/* Function 9 */
+	wifi_dsm_device_for_indoor_use,		/* Function 8 */
+	wifi_dsm_disable_wifi_bands,		/* Function 9 */
 	wifi_dsm_energy_detection_threshold,	/* Function 10 */
 	wifi_dsm_rfi_mitigation,		/* Function 11 */
 	wifi_dsm_11be_country_enablement,	/* Function 12 */
@@ -1222,27 +1273,6 @@ static void wifi_ssdt_write_properties(const struct device *dev, const char *sco
 		}
 	}
 
-	/* Fill regulatory domain structure */
-	if (CONFIG(HAVE_REGULATORY_DOMAIN)) {
-		/*
-		 * Name ("WRDD", Package () {
-		 *   WRDD_REVISION, // Revision
-		 *   Package () {
-		 *     DOMAIN_TYPE_WIFI,        // Domain Type, 7:WiFi
-		 *     wifi_regulatory_domain() // Country Identifier
-		 *   }
-		 * })
-		 */
-		acpigen_write_name("WRDD");
-		acpigen_write_package(2);
-		acpigen_write_integer(WRDD_REVISION);
-		acpigen_write_package(2);
-		acpigen_write_dword(DOMAIN_TYPE_WIFI);
-		acpigen_write_dword(wifi_regulatory_domain());
-		acpigen_pop_len();
-		acpigen_pop_len();
-	}
-
 	struct dsm_uuid dsm_ids[MAX_DSM_FUNCS];
 
 	/* Retrieve the SAR limits data */
@@ -1296,7 +1326,7 @@ static void wifi_ssdt_write_properties(const struct device *dev, const char *sco
 	acpigen_write_scope_end(); /* Scope */
 
 	/* Fill Bluetooth companion SAR related ACPI structures and DSM functions. */
-	if (sar_loaded && is_dev_enabled(config->bluetooth_companion)) {
+	if (sar_loaded && config && is_dev_enabled(config->bluetooth_companion)) {
 		const char *path = acpi_device_path(config->bluetooth_companion);
 		if (path) {	/* Bluetooth device under USB Hub scope or PCIe root port */
 			acpigen_write_scope(path);

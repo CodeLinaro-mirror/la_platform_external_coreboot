@@ -130,8 +130,10 @@ static void test_ux_locales_bad_cbfs(void **state)
 	will_return(_cbfs_alloc, false);
 	will_return_maybe(vb2api_get_locale_id, 0);
 	assert_string_equal(ux_locales_get_text(UX_LOCALE_MSG_MEMORY_TRAINING),
-		 "Your device is finishing an update. This may take 1-2 minutes.\n"
-		 "Please do not turn off your device.");
+		 CONFIG(CHROMEOS) ?
+			 "Your device is finishing an update. This may take 1-2 minutes.\n"
+			 "Please do not turn off your device." :
+			 "Please wait for RAM to be initialized...");
 }
 
 static void test_ux_locales_bad_version(void **state)
@@ -139,8 +141,10 @@ static void test_ux_locales_bad_version(void **state)
 	will_return(_cbfs_alloc, true);
 	will_return(vb2api_get_locale_id, 0);
 	assert_string_equal(ux_locales_get_text(UX_LOCALE_MSG_MEMORY_TRAINING),
-		 "Your device is finishing an update. This may take 1-2 minutes.\n"
-		 "Please do not turn off your device.");
+		 CONFIG(CHROMEOS) ?
+			 "Your device is finishing an update. This may take 1-2 minutes.\n"
+			 "Please do not turn off your device." :
+			 "Please wait for RAM to be initialized...");
 }
 
 static void test_ux_locales_two_calls(void **state)
@@ -191,7 +195,7 @@ static void test_ux_locales_null_terminated(void **state)
 #define UX_LOCALES_GET_TEXT_TEST(_msg_id, _lang_id, _expect)                               \
 	((struct CMUnitTest) {                                                                 \
 		.name = "test_ux_locales_get_text(msg_id=" #_msg_id ", lang_id=" #_lang_id          \
-			", expect=" #_expect ")",                                              \
+			", expect=" _expect ")",                                              \
 		.test_func = test_ux_locales_get_text,                                         \
 		.setup_func = setup_default,                                                   \
 		.teardown_func = teardown_unmap,                                               \

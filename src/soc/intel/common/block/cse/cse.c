@@ -290,6 +290,51 @@ bool cse_is_hfs1_com_soft_temp_disable(void)
 	return cse_check_hfs1_com(ME_HFS1_COM_SOFT_TEMP_DISABLE);
 }
 
+bool cse_is_hfs1_cos_default(void)
+{
+	union me_hfsts1 hfs1;
+	hfs1.data = me_read_config32(PCI_ME_HFSTS1);
+	return hfs1.fields.operation_state == ME_HFS1_COS_DEFAULT;
+}
+
+bool cse_is_me_operational(void)
+{
+	return cse_is_hfs1_cws_normal() && cse_is_hfs1_com_normal();
+}
+
+#if ENV_RAMSTAGE
+bool cse_is_me_state_requested_enabled(void)
+{
+	const unsigned int me_state_default = CONFIG(CSE_DEFAULT_CFR_OPTION_STATE_DISABLED);
+	const unsigned int me_state = get_uint_option("me_state", me_state_default);
+
+	return me_state == 0;
+}
+
+bool cse_is_me_enabled(void)
+{
+	return cse_is_me_state_requested_enabled() && cse_is_me_operational();
+}
+
+bool cse_get_s0ix_enable_state(bool fallback)
+{
+	const bool enable = get_uint_option("s0ix_enable", fallback);
+
+	if (!enable)
+		return false;
+
+	if (cse_is_me_enabled())
+		return true;
+
+	printk(BIOS_WARNING, "S0ix requested but ME is disabled/unavailable.\n");
+	printk(BIOS_WARNING, "Falling back to S%c.\n", CONFIG(HAVE_ACPI_RESUME) ? '3' : '4');
+
+	set_uint_option("s0ix_enable", 0);
+
+	return false;
+}
+#endif
+
 /*
  * Starting from TGL platform, HFSTS1.spi_protection_mode replaces mfg_mode to indicate
  * SPI protection status as well as end-of-manufacturing(EOM) status where EOM flow is
@@ -1430,7 +1475,7 @@ static void cse_final_ready_to_boot(void)
 {
 	cse_control_global_reset_lock();
 
-	if (CONFIG(DISABLE_HECI1_AT_PRE_BOOT) || cse_is_hfs1_com_soft_temp_disable()) {
+	if (soc_disable_heci1_at_pre_boot() || cse_is_hfs1_com_soft_temp_disable()) {
 		cse_set_to_d0i3();
 		heci1_disable();
 	}
@@ -1527,6 +1572,7 @@ struct device_operations cse_ops = {
 };
 
 static const unsigned short pci_device_ids[] = {
+	PCI_DID_INTEL_NVL_CSE0,
 	PCI_DID_INTEL_WCL_CSE0,
 	PCI_DID_INTEL_PTL_H_CSE0,
 	PCI_DID_INTEL_PTL_U_H_CSE0,

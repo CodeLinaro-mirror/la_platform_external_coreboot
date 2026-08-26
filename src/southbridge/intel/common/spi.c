@@ -13,11 +13,14 @@
 #include <console/console.h>
 #include <device/device.h>
 #include <device/pci.h>
+#include <option.h>
+#include <security/lockdown/lockdown.h>
 #include <spi_flash.h>
 #include <spi-generic.h>
 #include <timer.h>
 #include <types.h>
 
+#include "lpc_def.h"
 #include "spi.h"
 
 #define HSFC_FCYCLE_OFF		1	/* 1-2: FLASH Cycle */
@@ -267,7 +270,7 @@ static void *get_spi_bar(pci_devfn_t dev)
 	uintptr_t rcba; /* Root Complex Register Block */
 	uintptr_t sbase;
 
-	if (CONFIG(SOUTHBRIDGE_INTEL_I82801GX)) {
+	if (CONFIG(SOUTHBRIDGE_INTEL_I82801GX) || CONFIG(SOUTHBRIDGE_INTEL_I82801HX)) {
 		rcba = pci_read_config32(dev, RCBA);
 		return (void *)((rcba & 0xffffc000) + 0x3020);
 	}
@@ -683,7 +686,8 @@ static int spi_ctrlr_xfer(const struct spi_slave *slave, const void *dout,
 
 spi_xfer_exit:
 	/* Clear atomic preop now that xfer is done */
-	writew_(0, cntlr.preop);
+	if (!spi_locked())
+		writew_(0, cntlr.preop);
 
 	return 0;
 }
@@ -1116,17 +1120,12 @@ void spi_finalize_ops(void)
 	}
 	writew_(optype, cntlr.optype);
 
-	spi_set_smm_only_flashing(CONFIG(BOOTMEDIA_SMM_BWP));
+	spi_set_smm_only_flashing(enable_smm_bios_protection());
 }
 
 __weak void intel_southbridge_override_spi(struct intel_swseq_spi_config *spi_config)
 {
 }
-
-#define BIOS_CNTL		0xdc
-#define  BIOS_CNTL_BIOSWE	(1 << 0)
-#define  BIOS_CNTL_BLE		(1 << 1)
-#define  BIOS_CNTL_SMM_BWP	(1 << 5)
 
 static void spi_set_smm_only_flashing(bool enable)
 {

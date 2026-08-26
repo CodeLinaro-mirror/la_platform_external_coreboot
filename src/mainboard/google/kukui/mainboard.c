@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 #include <assert.h>
+#include <baseboard/gpio.h>
+#include <baseboard/panel.h>
 #include <boardid.h>
 #include <bootmode.h>
 #include <cbfs.h>
@@ -20,9 +22,6 @@
 #include <soc/spm.h>
 #include <soc/usb.h>
 #include <stdio.h>
-
-#include "gpio.h"
-#include "panel.h"
 
 static void configure_emmc(void)
 {
@@ -163,7 +162,7 @@ static bool configure_display(void)
 		mipi_dsi_flags |= MIPI_DSI_MODE_EOT_PACKET |
 				  MIPI_DSI_MODE_LINE_END;
 	if (mtk_dsi_init(mipi_dsi_flags, MIPI_DSI_FMT_RGB888, 4, edid,
-			 panel->s->init) < 0) {
+			 panel->s->init, NULL, NULL) < 0) {
 		printk(BIOS_ERR, "%s: Failed in DSI init.\n", __func__);
 		return false;
 	}

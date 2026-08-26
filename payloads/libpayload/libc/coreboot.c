@@ -276,6 +276,9 @@ static void cb_parse_cbmem_entry(void *ptr, struct sysinfo_t *info)
 	case CBMEM_ID_MEMINFO:
 		info->memory_info = cbmem_entry->address;
 		break;
+	case CBMEM_ID_SELF_TEST:
+		info->st_buffer = cbmem_entry->address;
+		break;
 	default:
 		break;
 	}
@@ -299,6 +302,11 @@ static void cb_parse_rsdp(void *ptr, struct sysinfo_t *info)
 {
 	const struct cb_acpi_rsdp *cb_acpi_rsdp = ptr;
 	info->acpi_rsdp = cb_acpi_rsdp->rsdp_pointer;
+}
+
+static void cb_parse_panel_poweroff(unsigned char *ptr, struct sysinfo_t *info)
+{
+	info->cb_panel_poweroff = virt_to_phys(ptr);
 }
 
 int cb_parse_header(void *addr, int len, struct sysinfo_t *info)
@@ -446,6 +454,9 @@ int cb_parse_header(void *addr, int len, struct sysinfo_t *info)
 			break;
 		case CB_TAG_PCIE:
 			cb_parse_pcie(ptr, info);
+			break;
+		case CB_TAG_PANEL_POWEROFF:
+			cb_parse_panel_poweroff(ptr, info);
 			break;
 		case CB_TAG_BOOT_MODE:
 			cb_parse_boot_mode(ptr, info);

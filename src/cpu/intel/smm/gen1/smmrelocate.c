@@ -17,8 +17,6 @@
 #include <console/console.h>
 #include <smp/node.h>
 
-#define SMRR_SUPPORTED (1 << 11)
-
 #define  D_OPEN		(1 << 6)
 #define  D_CLS		(1 << 5)
 #define  D_LCK		(1 << 4)
@@ -28,20 +26,17 @@
 /* On model_6fx, model_1067x and model_106cx SMRR functions slightly
    differently. The MSR are at different location from the rest
    and need to be explicitly enabled in IA32_FEATURE_CONTROL MSR. */
-bool cpu_has_alternative_smrr(void)
+static inline bool cpu_has_alternative_smrr(void)
 {
+	if (CONFIG(CPU_INTEL_MODEL_1067X) ||
+	    CONFIG(CPU_INTEL_MODEL_106CX))
+		return true;
+	if (!CONFIG(CPU_INTEL_MODEL_6FX))
+		return false;
+	/* Runtime detection as model_6fx also supports Fam 6 Model 16h */
 	struct cpuinfo_x86 c;
 	get_fms(&c, cpuid_eax(1));
-	if (c.x86 != 6)
-		return false;
-	switch (c.x86_model) {
-	case 0xf:
-	case 0x17: /* core2 */
-	case 0x1c: /* Bonnell */
-		return true;
-	default:
-		return false;
-	}
+	return c.x86 == 6 && c.x86_model == 0xf;
 }
 
 static void write_smrr_alt(struct smm_relocation_params *relo_params)
@@ -140,18 +135,6 @@ void smm_info(uintptr_t *perm_smbase, size_t *perm_smsize,
 	*smm_save_state_size = sizeof(em64t101_smm_state_save_area_t);
 }
 
-void smm_initialize(void)
-{
-	/* Clear the SMM state in the southbridge. */
-	smm_southbridge_clear_state();
-
-	/*
-	 * Run the relocation handler for on the BSP to check and set up
-	 * parallel SMM relocation.
-	 */
-	smm_initiate_relocation();
-}
-
 /* The relocation work is actually performed in SMM context, but the code
  * resides in the ramstage module. This occurs by trampolining from the default
  * SMRAM entry point to here. */
@@ -186,30 +169,11 @@ void smm_relocation_handler(int cpu, uintptr_t curr_smbase,
 
 	/* Write EMRR and SMRR MSRs based on indicated support. */
 	mtrr_cap = rdmsr(MTRR_CAP_MSR);
-	if (!(mtrr_cap.lo & SMRR_SUPPORTED))
+	if (!(mtrr_cap.lo & MTRR_CAP_SMRR))
 		return;
 
 	if (cpu_has_alternative_smrr())
 		write_smrr_alt(relo_params);
 	else
 		write_smrr(relo_params);
-}
-
-/*
- * The default SMM entry can happen in parallel or serially. If the
- * default SMM entry is done in parallel the BSP has already setup
- * the saving state to each CPU's MSRs. At least one save state size
- * is required for the initial SMM entry for the BSP to determine if
- * parallel SMM relocation is even feasible.
- */
-void smm_relocate(void)
-{
-	/*
-	 * If smm_save_state_in_msrs is non-zero then parallel SMM relocation
-	 * shall take place. Run the relocation handler a second time on the
-	 * BSP to do the final move. For APs, a relocation handler always
-	 * needs to be run.
-	 */
-	if (!boot_cpu())
-		smm_initiate_relocation();
 }

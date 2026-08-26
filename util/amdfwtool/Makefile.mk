@@ -2,14 +2,17 @@
 
 ifneq ($(BUILD_ALL_TOOLS)$(CONFIG_USE_AMDFWTOOL),)
 
-amdfwtoolobj = amdfwtool.o data_parse.o signed_psp.o handle_file.o opts.o
+amdfwtoolobj = amdfwtool.o data_parse.o signed_psp.o handle_file.o opts.o soc.o
 amdfwreadobj = amdfwread.o
 amdfwheader = amdfwtool.h
 
 WERROR ?= -Werror
 AMDFWTOOLCFLAGS :=-O2 -Wall -Wextra -Wshadow $(WERROR)
 AMDFWTOOLCFLAGS += -I $(top)/src/commonlib/bsd/include
+AMDFWTOOLCFLAGS += -I $(top)/src/
 AMDFWTOOLCFLAGS += -D_GNU_SOURCE # memmem() from string.h
+AMDFWTOOLCFLAGS += -std=gnu23
+AMDFWTOOLCFLAGS += -ffunction-sections -fdata-sections
 
 ifneq ($(PKG_CONFIG),)
 HOSTPKGCONFIG ?= $(PKG_CONFIG)
@@ -21,7 +24,7 @@ AMDFWTOOLCFLAGS += $(shell $(HOSTPKGCONFIG) --cflags libcrypto)
 ifneq ($(.SHELLSTATUS),0)
 $(error "Ensure that pkg-config is installed.")
 endif
-LDFLAGS += $(shell $(HOSTPKGCONFIG) --libs libcrypto)
+LDFLAGS += $(shell $(HOSTPKGCONFIG) --libs libcrypto) -Wl,-gc-sections
 
 $(objutil)/amdfwtool/%.o: $(top)/util/amdfwtool/%.c $(dir)/$(amdfwheader)
 	printf "    AMDFW      $@\n"

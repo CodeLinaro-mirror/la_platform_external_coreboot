@@ -24,6 +24,8 @@ void lb_add_console(uint16_t consoletype, void *data);
 
 enum cb_err fill_lb_pcie(struct lb_pcie *pcie);
 
+void lb_string_platform_blob_version(struct lb_header *header);
+
 /* Define this in mainboard.c to add board-specific table entries. */
 void lb_board(struct lb_header *header);
 
@@ -53,8 +55,9 @@ struct lb_record *lb_new_record(struct lb_header *header);
 /* Add VBOOT VBNV offsets. */
 void lb_table_add_vbnv_cmos(struct lb_header *header);
 
-/* Add Boot Mode information */
-void lb_add_boot_mode(struct lb_header *header);
+/* Register a non-PCI SDHCI controller */
+void lb_add_sdhci_nonpci(uint32_t mmio_base, uint32_t mmio_size,
+			 uint8_t slot, uint8_t flags);
 
 /* Define this in mainboard.c to add board specific CFR entries */
 void mb_cfr_setup_menu(struct lb_cfr *cfr_root);

@@ -37,6 +37,17 @@ struct mp_callback {
 
 static char processor_name[49];
 
+static void write_back_cached_data(const void *start, size_t size)
+{
+	if (self_snooping_supported())
+		return;
+
+	if (clflush_supported())
+		clflush_region((uintptr_t)start, size);
+	else
+		wbinvd();
+}
+
 /*
  * A mp_flight_record details a sequence of calls for the APs to perform
  * along with the BSP to coordinate sequencing. Each flight record either
@@ -77,6 +88,7 @@ struct mp_params {
 	int num_cpus; /* Total cpus include BSP */
 	int parallel_microcode_load;
 	const void *microcode_pointer;
+	size_t microcode_size;
 	/* Flight plan  for APs and BSP. */
 	struct mp_flight_record *flight_plan;
 	int num_records;
@@ -365,14 +377,9 @@ static atomic_t *load_sipi_vector(struct mp_params *mp_params)
 	ap_count = &sp->ap_count;
 	atomic_set(ap_count, 0);
 
-	if (!self_snooping_supported()) {
-		/* Make sure SIPI data hits RAM so the APs that come up will see the
-		   startup code even if the caches are disabled. */
-		if (clflush_supported())
-			clflush_region((uintptr_t)mod_loc, module_size);
-		else
-			wbinvd();
-	}
+	/* Make sure SIPI data hits RAM so the APs that come up will see the
+	   startup code even if the caches are disabled. */
+	write_back_cached_data(mod_loc, module_size);
 
 	return ap_count;
 }
@@ -480,7 +487,16 @@ static enum cb_err start_aps(struct bus *cpu_bus, int ap_count, atomic_t *num_ap
 	/* Send INIT IPI to all but self. */
 	lapic_send_ipi_others(LAPIC_INT_ASSERT | LAPIC_MT_INIT);
 
-	if (!CONFIG(X86_INIT_NEED_1_SIPI)) {
+	if (CONFIG(X86_INIT_NEED_2ND_SIPI)) {
+		/*
+		 * The Multiprocessor Specification 1.4 (1997) example code suggests
+		 * that there should be a 10ms delay between the BSP asserting INIT
+		 * and de-asserting INIT, when starting a remote processor.
+		 * But that slows boot and resume on modern processors, which include
+		 * many cores and don't require that delay. Keep the delay for older
+		 * processors where removing the delay could not be tested.
+		 */
+
 		printk(BIOS_DEBUG, "Waiting for 10ms after sending INIT.\n");
 		mdelay(10);
 
@@ -602,6 +618,8 @@ static enum cb_err mp_init(struct bus *cpu_bus, struct mp_params *p)
 {
 	int num_cpus;
 	atomic_t *ap_count;
+	void *microcode_pointer_dram = NULL;
+	enum cb_err ret;
 
 	g_cpu_bus = cpu_bus;
 
@@ -629,6 +647,32 @@ static enum cb_err mp_init(struct bus *cpu_bus, struct mp_params *p)
 		return CB_ERR;
 	}
 
+	/*
+	 * On Server platforms with high core count or older platforms with
+	 * slow SPI flash interface loading the microcode from SPI flash MMIO
+	 * area on each AP slows down MPinit. On Server platforms tests showed
+	 * a difference of multiple seconds. Cache the microcode in DRAM once
+	 * before starting the APs.
+	 */
+	if (p->microcode_pointer && p->microcode_size) {
+		microcode_pointer_dram = malloc(p->microcode_size);
+		if (microcode_pointer_dram) {
+			memcpy(microcode_pointer_dram, p->microcode_pointer,
+			       p->microcode_size);
+			/*
+			 * Make sure microcode hits RAM so the APs that come up will
+			 * see the microcode even if the caches are disabled.
+			 */
+			write_back_cached_data(microcode_pointer_dram,
+					       p->microcode_size);
+			p->microcode_pointer = microcode_pointer_dram;
+		} else {
+			/* For developers: Increase CONFIG_HEAP_SIZE */
+			printk(BIOS_WARNING, "%s: Not enough heap. MPinit will be slower.\n",
+			       __func__);
+		}
+	}
+
 	/* Copy needed parameters so that APs have a reference to the plan. */
 	mp_info.num_records = p->num_records;
 	mp_info.records = p->flight_plan;
@@ -648,33 +692,11 @@ static enum cb_err mp_init(struct bus *cpu_bus, struct mp_params *p)
 	}
 
 	/* Walk the flight plan for the BSP. */
-	return bsp_do_flight_plan(p);
-}
+	ret = bsp_do_flight_plan(p);
 
-void smm_initiate_relocation_parallel(void)
-{
-	if (icr_wait_timeout() != CB_SUCCESS)
-		return;
+	free(microcode_pointer_dram);
 
-	lapic_send_ipi_self(LAPIC_INT_ASSERT | LAPIC_MT_SMI);
-
-	if (lapic_busy()) {
-		if (apic_wait_timeout(1000 /* 1 ms */, 100 /* us */) != CB_SUCCESS) {
-			printk(BIOS_DEBUG, "SMI Relocation timed out.\n");
-			return;
-		}
-	}
-	printk(BIOS_DEBUG, "Relocation complete.\n");
-}
-
-DECLARE_SPIN_LOCK(smm_relocation_lock);
-
-/* Send SMI to self with single user serialization. */
-void smm_initiate_relocation(void)
-{
-	spin_lock(&smm_relocation_lock);
-	smm_initiate_relocation_parallel();
-	spin_unlock(&smm_relocation_lock);
+	return ret;
 }
 
 struct mp_state {
@@ -700,6 +722,35 @@ static void smm_enable(void)
 {
 	if (CONFIG(HAVE_SMI_HANDLER))
 		mp_state.do_smm = true;
+}
+
+void smm_initiate_relocation_parallel(void)
+{
+	if (icr_wait_timeout() != CB_SUCCESS) {
+		smm_disable();
+		return;
+	}
+
+	lapic_send_ipi_self(LAPIC_INT_ASSERT | LAPIC_MT_SMI);
+
+	if (lapic_busy()) {
+		if (apic_wait_timeout(1000 /* 1 ms */, 100 /* us */) != CB_SUCCESS) {
+			printk(BIOS_DEBUG, "SMI Relocation timed out.\n");
+			smm_disable();
+			return;
+		}
+	}
+	printk(BIOS_DEBUG, "Relocation complete.\n");
+}
+
+DECLARE_SPIN_LOCK(smm_relocation_lock);
+
+/* Send SMI to self with single user serialization. */
+void smm_initiate_relocation(void)
+{
+	spin_lock(&smm_relocation_lock);
+	smm_initiate_relocation_parallel();
+	spin_unlock(&smm_relocation_lock);
 }
 
 /*
@@ -1145,9 +1196,11 @@ static enum cb_err do_mp_init_with_smm(struct bus *cpu_bus, const struct mp_ops 
 		printk(BIOS_INFO, "Will perform SMM setup.\n");
 
 	mp_params.num_cpus = mp_state.cpu_count;
+
 	/* Gather microcode information. */
 	if (mp_state.ops.get_microcode_info != NULL)
 		mp_state.ops.get_microcode_info(&mp_params.microcode_pointer,
+			&mp_params.microcode_size,
 			&mp_params.parallel_microcode_load);
 	mp_params.flight_plan = &mp_steps[0];
 	mp_params.num_records = ARRAY_SIZE(mp_steps);
@@ -1160,6 +1213,13 @@ static enum cb_err do_mp_init_with_smm(struct bus *cpu_bus, const struct mp_ops 
 
 	if (!CONFIG(X86_SMM_SKIP_RELOCATION_HANDLER))
 		restore_default_smm_area(default_smm_area);
+
+	/* If SMM is not enabled due to some initialization failure, then SMM is unlocked.
+	   So return error such that post_mp_init does not enable SMI. */
+	if (CONFIG(HAVE_SMI_HANDLER) && !is_smm_enabled()) {
+		printk(BIOS_ERR, "SMM was disabled due to initialization failure.\n");
+		return CB_ERR;
+	}
 
 	/* Signal callback on success if it's provided. */
 	if (ret == CB_SUCCESS && mp_state.ops.post_mp_init != NULL)

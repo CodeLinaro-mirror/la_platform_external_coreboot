@@ -130,6 +130,7 @@ var KconfigComment map[string]string = map[string]string{}
 var KconfigString map[string]string = map[string]string{}
 var KconfigHex map[string]uint32 = map[string]uint32{}
 var KconfigInt map[string]int = map[string]int{}
+var KconfigSelect map[string]string = map[string]string{}
 var ROMSizeKB = 0
 var ROMProtocol = ""
 var FlashROMSupport = ""
@@ -157,6 +158,36 @@ func FormatInt32(u uint32) string {
 func FormatHexLE32(d []uint8) string {
 	u := uint32(d[0]) | (uint32(d[1]) << 8) | (uint32(d[2]) << 16) | (uint32(d[3]) << 24)
 	return FormatHex32(u)
+}
+
+/*
+ * Format a LPC_GENx_DEC register value as LPC_IO(base, size).
+ *
+ * AMASK marks address bits as don't-care, so the decoded window is only
+ * [base, base + size) when base is aligned to a power-of-two size. Vendor
+ * firmware often programs values that do not satisfy this, in which case the
+ * window this returns is the contiguous range the hardware really decodes.
+ */
+func FormatGenDec(name string, d []uint8) string {
+	u := uint32(d[0]) | (uint32(d[1]) << 8) | (uint32(d[2]) << 16) | (uint32(d[3]) << 24)
+
+	/* LPC_IO() always sets the enable bit, so keep disabled ranges as-is. */
+	if (u & 1) == 0 {
+		return FormatHex32(0)
+	}
+
+	base := u & 0xfffc
+	mask := ((u >> 16) & 0xfc) | 3
+	/* Only the trailing ones of the mask describe a contiguous window. */
+	size := (mask ^ (mask & (mask + 1))) + 1
+	aligned := base &^ (size - 1)
+
+	if aligned != base || mask+1 != size {
+		fmt.Printf("%s value 0x%08x decodes 0x%x-0x%x, not the 0x%x bytes at 0x%x it appears to describe\n",
+			name, u, aligned, aligned+size-1, mask+1, base)
+	}
+
+	return fmt.Sprintf("LPC_IO(0x%x, 0x%x)", aligned, size)
 }
 
 func FormatBool(inp bool) string {
@@ -572,6 +603,23 @@ func makeComment(name string) string {
 	return " # " + cmt
 }
 
+func makeSelect(name string) string {
+	condition, ok := KconfigSelect[name]
+	if !ok || condition == "" {
+		return name + makeComment(name)
+	}
+	return name + " if " + condition + makeComment(name)
+}
+
+func getSortedKeys[T any](strMap map[string]T) []string {
+	keys := []string{}
+	for k, _ := range strMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 func makeKconfig(ctx Context) {
 	kc := Create(ctx, "Kconfig")
 	defer kc.Close()
@@ -580,44 +628,21 @@ func makeKconfig(ctx Context) {
 	fmt.Fprintf(kc, "if %s\n\n", ctx.KconfigName)
 
 	fmt.Fprintf(kc, "config BOARD_SPECIFIC_OPTIONS\n\tdef_bool y\n")
-	keys := []string{}
-	for name, val := range KconfigBool {
-		if val {
-			keys = append(keys, name)
-		}
+
+	for _, name := range getSortedKeys(KconfigSelect) {
+		fmt.Fprintf(kc, "\tselect %s\n", makeSelect(name))
 	}
 
-	sort.Strings(keys)
-
-	for _, name := range keys {
-		fmt.Fprintf(kc, "\tselect %s%s\n", name, makeComment(name))
-	}
-
-	keys = nil
-	for name, val := range KconfigBool {
-		if !val {
-			keys = append(keys, name)
-		}
-	}
-
-	sort.Strings(keys)
-
-	for _, name := range keys {
+	for _, name := range getSortedKeys(KconfigBool) {
+		var mapper map[bool]rune = map[bool]rune{false: 'n', true: 'y'}
 		fmt.Fprintf(kc, `
 config %s%s
 	bool
-	default n
-`, name, makeComment(name))
+	default %c
+`, name, makeComment(name), mapper[KconfigBool[name]])
 	}
 
-	keys = nil
-	for name, _ := range KconfigString {
-		keys = append(keys, name)
-	}
-
-	sort.Strings(keys)
-
-	for _, name := range keys {
+	for _, name := range getSortedKeys(KconfigString) {
 		fmt.Fprintf(kc, `
 config %s%s
 	string
@@ -625,14 +650,7 @@ config %s%s
 `, name, makeComment(name), KconfigString[name])
 	}
 
-	keys = nil
-	for name, _ := range KconfigHex {
-		keys = append(keys, name)
-	}
-
-	sort.Strings(keys)
-
-	for _, name := range keys {
+	for _, name := range getSortedKeys(KconfigHex) {
 		fmt.Fprintf(kc, `
 config %s%s
 	hex
@@ -640,14 +658,7 @@ config %s%s
 `, name, makeComment(name), KconfigHex[name])
 	}
 
-	keys = nil
-	for name, _ := range KconfigInt {
-		keys = append(keys, name)
-	}
-
-	sort.Strings(keys)
-
-	for _, name := range keys {
+	for _, name := range getSortedKeys(KconfigInt) {
 		fmt.Fprintf(kc, `
 config %s%s
 	int
@@ -742,7 +753,7 @@ func main() {
 	}
 
 	if dmi.IsLaptop {
-		KconfigBool["SYSTEM_TYPE_LAPTOP"] = true
+		KconfigSelect["SYSTEM_TYPE_LAPTOP"] = ""
 	}
 	ctx.SaneVendor = sanitize(ctx.Vendor)
 	for {
@@ -767,7 +778,7 @@ func main() {
 	ScanRoot(ctx)
 
 	if IGDEnabled {
-		KconfigBool["MAINBOARD_HAS_LIBGFXINIT"] = true
+		KconfigSelect["MAINBOARD_HAS_LIBGFXINIT"] = ""
 		KconfigComment["MAINBOARD_HAS_LIBGFXINIT"] = "FIXME: check this"
 		AddRAMStageFile("gma-mainboard.ads", "CONFIG_MAINBOARD_USE_LIBGFXINIT")
 	}
@@ -851,10 +862,10 @@ func main() {
 	}
 
 	if ROMSizeKB == 0 {
-		KconfigBool["BOARD_ROMSIZE_KB_2048"] = true
+		KconfigSelect["BOARD_ROMSIZE_KB_2048"] = ""
 		KconfigComment["BOARD_ROMSIZE_KB_2048"] = "FIXME: correct this"
 	} else {
-		KconfigBool[fmt.Sprintf("BOARD_ROMSIZE_KB_%d", ROMSizeKB)] = true
+		KconfigSelect[fmt.Sprintf("BOARD_ROMSIZE_KB_%d", ROMSizeKB)] = ""
 	}
 
 	makeKconfig(ctx)

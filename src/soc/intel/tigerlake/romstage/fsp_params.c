@@ -6,6 +6,7 @@
 #include <cpu/intel/cpu_ids.h>
 #include <cpu/x86/msr.h>
 #include <device/device.h>
+#include <device/pci.h>
 #include <fsp/util.h>
 #include <gpio.h>
 #include <intelblocks/cpulib.h>
@@ -27,14 +28,23 @@ static void soc_memory_init_params(FSP_M_CONFIG *m_cfg,
 
 	m_cfg->HyperThreading = get_uint_option("hyper_threading", CONFIG(FSP_HYPERTHREADING));
 
-	m_cfg->InternalGfx = get_uint_option("igd_enabled", !CONFIG(SOC_INTEL_DISABLE_IGD)) && is_devfn_enabled(SA_DEVFN_IGD);
+	bool igd_enabled = get_uint_option("igd_enabled", !CONFIG(SOC_INTEL_DISABLE_IGD))
+			&& is_devfn_enabled(SA_DEVFN_IGD);
 
-	if (m_cfg->InternalGfx) {
+	/* Probe for no IGD and disable InternalGfx to prevent a crash in FSP-M. */
+	if (igd_enabled && pci_read_config16(SA_DEV_IGD, PCI_VENDOR_ID) == 0xffff) {
+		printk(BIOS_ERR, "igd_enabled is set, but IGD is not present. Disabling IGD.\n");
+		igd_enabled = false;
+	}
+
+	if (igd_enabled) {
 		/* IGD is enabled, set IGD stolen size to 60MB. */
+		m_cfg->InternalGfx = 1;
 		m_cfg->IgdDvmt50PreAlloc = get_uint_option("igd_dvmt_prealloc", IGD_SM_60MB);
 		m_cfg->ApertureSize = get_uint_option("igd_aperture_size", IGD_AP_SZ_256MB);
 	} else {
 		/* IGD is disabled, skip IGD init in FSP. */
+		m_cfg->InternalGfx = 0;
 		m_cfg->IgdDvmt50PreAlloc = 0;
 	}
 
@@ -119,8 +129,8 @@ static void soc_memory_init_params(FSP_M_CONFIG *m_cfg,
 	memset(m_cfg->ImguClkOutEn, 0, sizeof(m_cfg->ImguClkOutEn));
 
 	/* Tcss USB */
-	m_cfg->TcssXhciEn = config->TcssXhciEn;
-	m_cfg->TcssXdciEn = config->TcssXdciEn;
+	m_cfg->TcssXhciEn = is_devfn_enabled(SA_DEVFN_TCSS_XHCI);
+	m_cfg->TcssXdciEn = is_devfn_enabled(SA_DEVFN_TCSS_XDCI);
 
 	/* TCSS DMA */
 	m_cfg->TcssDma0En = is_devfn_enabled(SA_DEVFN_TCSS_DMA0);
@@ -210,15 +220,15 @@ static void soc_memory_init_params(FSP_M_CONFIG *m_cfg,
 			m_cfg->CpuPcieRpEnableMask |= 1 << i;
 	}
 
-	m_cfg->TmeEnable = CONFIG(INTEL_TME) && is_tme_supported();
+	m_cfg->TmeEnable = get_uint_option("intel_tme", CONFIG(INTEL_TME)) && is_tme_supported();
 
 	/* crashLog config */
 	m_cfg->CpuCrashLogDevice = CONFIG(SOC_INTEL_CRASHLOG) && is_devfn_enabled(SA_DEVFN_TMT);
 	m_cfg->CpuCrashLogEnable = m_cfg->CpuCrashLogDevice;
 
 	/* In-Band ECC configuration */
-	if (config->ibecc.enable) {
-		m_cfg->Ibecc = !!config->ibecc.enable;
+	if (get_uint_option("ibecc_enable", config->ibecc.enable)) {
+		m_cfg->Ibecc = true;
 		m_cfg->IbeccParity = !!config->ibecc.parity_en;
 		m_cfg->IbeccOperationMode = config->ibecc.mode;
 		if (m_cfg->IbeccOperationMode == IBECC_PER_REGION) {

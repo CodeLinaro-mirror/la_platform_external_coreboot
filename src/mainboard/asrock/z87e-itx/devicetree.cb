@@ -59,9 +59,7 @@ chip northbridge/intel/haswell
 			end
 			device pci 1f.0 on # LPC bridge
 				subsystemid 0x1849 0x8c44
-				register "gen1_dec" = "0x000c0291"
-				register "gen2_dec" = "0x000c0241"
-				register "gen3_dec" = "0x000c0251"
+				register "gen1_dec" = "LPC_IO(0x290, 0x10)"
 
 				chip superio/nuvoton/nct6776
 					device pnp 2e.0   off end	# Floppy
@@ -115,6 +113,9 @@ chip northbridge/intel/haswell
 						irq 0xe0 = 0		# + GPIOA direction
 						irq 0xe1 = 0		# + GPIOA value
 					end
+				end
+				chip drivers/pc80/tpm
+					device pnp 0c31.0 on end	# TPM
 				end
 			end
 			device pci 1f.2 on # SATA Controller (AHCI)

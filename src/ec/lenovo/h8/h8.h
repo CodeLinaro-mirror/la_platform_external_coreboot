@@ -12,6 +12,13 @@ enum usb_always_on {
 	UAO_AC_ONLY = 2
 };
 
+enum keyboard_illumination_control {
+	KIC_BOTH	= 0,
+	KIC_KEYBOARD	= 1,
+	KIC_THINKLIGHT	= 2,
+	KIC_NONE	= 3
+};
+
 void h8_trackpoint_enable(int on);
 void h8_wlan_enable(int on);
 void h8_set_audio_mute(int on);
@@ -20,7 +27,6 @@ void h8_usb_power_enable(int on);
 void h8_enable_event(int event);
 void h8_disable_event(int event);
 int h8_ultrabay_device_present(void);
-u8 h8_build_id_and_function_spec_version(char *buf, u8 buf_len);
 void h8_usb_always_on(void);
 
 int h8_get_fn_key(void);
@@ -28,13 +34,24 @@ int h8_get_sense_ready(void);
 
 void h8_bluetooth_enable(int on);
 bool h8_bluetooth_nv_enable(void);
-bool h8_has_bdc(const struct device *dev);
+bool h8_has_bdc(void);
 
 void h8_wwan_enable(int on);
 bool h8_wwan_nv_enable(void);
-bool h8_has_wwan(const struct device *dev);
+bool h8_has_wwan(void);
 
+u8 h8_build_id_and_function_spec_version(char *buf, u8 buf_len);
 void h8_ssdt_generator(const struct device *dev);
+bool h8_kb_backlight_supported(void);
+bool h8_has_thinklight(void);
+u8 h8_illumination_default(void);
+bool h8_thinklight_active(void);
+bool h8_kb_backlight_active(void);
+
+bool h8_has_uwb(void);
+
+bool h8_has_power_management_beeps(void);
+
 /*
  * boards needing specific h8-related inits could override it
  */
@@ -44,6 +61,7 @@ void h8_mb_init(void);
 #define H8_CONFIG0 0x00
 #define H8_CONFIG0_EVENTS_ENABLE	0x02
 #define H8_CONFIG0_HOTKEY_ENABLE	0x04
+#define H8_CONFIG0_STICKY_FN		0x08
 #define H8_CONFIG0_SMM_H8_ENABLE	0x20
 #define H8_CONFIG0_TC_ENABLE		0x80
 
@@ -57,6 +75,7 @@ void h8_mb_init(void);
 #define H8_CONFIG2_DOCK_SPEAKER_MUTE_POL	0x04
 
 #define H8_CONFIG3 0x03
+#define H8_CONFIG3_STICKY_FNLOCK_LED	0x10
 
 #define H8_SOUND_ENABLE0		0x04
 #define H8_SOUND_ENABLE1		0x05
@@ -71,16 +90,18 @@ void h8_mb_init(void);
 #define H8_LED_CONTROL			0x0c
 #define H8_LED_CONTROL_OFF		0x00
 #define H8_LED_CONTROL_ON		0x80
-#define H8_LED_CONTROL_PULSE		0xa0	/* Some models, power LED only*/
+#define H8_LED_CONTROL_PULSE		0xa0	/* Some models, power LED and logo LED only*/
 #define H8_LED_CONTROL_BLINK		0xc0
 
 #define H8_LED_CONTROL_POWER_LED	0x00
 #define H8_LED_CONTROL_BAT0_LED		0x01
 #define H8_LED_CONTROL_BAT1_LED		0x02
 #define H8_LED_CONTROL_UBAY_LED		0x04
+#define H8_LED_CONTROL_FNLOCK_LED	0x06	/* early models: Fn key (green led); later models: Esc key (white led) */
 #define H8_LED_CONTROL_SUSPEND_LED	0x07
 #define H8_LED_CONTROL_DOCK_LED1	0x08
 #define H8_LED_CONTROL_DOCK_LED2	0x09
+#define H8_LED_CONTROL_LOGO_LED		0x0a	/* red i-dot LED in ThinkPad logo (display lid) */
 #define H8_LED_CONTROL_ACDC_LED		0x0c
 #define H8_LED_CONTROL_MUTE_LED		0x0e
 
@@ -140,5 +161,13 @@ void h8_mb_init(void);
 
 #define H8_EVENT_FN_F5			0x64
 #define H8_EVENT_FN_F6			0x65
+
+#define H8_EC_FIRMWARE_MINOR_VER	0xe8
+#define H8_EC_FIRMWARE_MAJOR_VER	0xe9
+
+#define H8_EC_FUNC_MINOR_VER		0xeb
+#define H8_EC_FUNC_MAJOR_VER		0xef
+
+#define H8_EC_BUILD_ID			0xf0
 
 #endif /* EC_LENOVO_H8_H */

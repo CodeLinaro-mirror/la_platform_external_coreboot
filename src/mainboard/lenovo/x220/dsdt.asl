@@ -11,7 +11,7 @@ DefinitionBlock(
 	ACPI_DSDT_REV_2,
 	OEM_ID,
 	ACPI_TABLE_CREATOR,
-	0x20110725	// OEM revision
+	COREBOOT_OEM_REVISION
 )
 {
 	#include <acpi/dsdt_top.asl>
@@ -35,5 +35,8 @@ DefinitionBlock(
 	}
 
 	#include <southbridge/intel/common/acpi/sleepstates.asl>
+
+	#if CONFIG(BOARD_LENOVO_X220) || CONFIG(BOARD_LENOVO_X220I)
 	#include <ec/lenovo/h8/acpi/thinklight.asl>
+	#endif
 }

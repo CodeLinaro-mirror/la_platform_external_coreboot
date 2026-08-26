@@ -9,6 +9,7 @@
 #include <gpio.h>
 #include <intelblocks/cfg.h>
 #include <intelblocks/gspi.h>
+#include <intelblocks/lpc_lib.h>
 #include <intelblocks/power_limit.h>
 #include <intelblocks/pcie_rp.h>
 #include <intelblocks/tcss.h>
@@ -92,6 +93,9 @@ enum soc_intel_alderlake_power_limits {
 	RPL_S_8161_95W_CORE,
 	RPL_S_8161_125W_CORE,
 	RPL_S_8161_150W_CORE,
+	RPL_S_8121_35W_CORE,
+	RPL_S_8121_65W_CORE,
+	RPL_S_8121_125W_CORE,
 	RPL_S_881_35W_CORE,
 	RPL_S_881_65W_CORE,
 	RPL_S_881_125W_CORE,
@@ -213,6 +217,9 @@ static const struct {
 	{ PCI_DID_INTEL_RPL_S_ID_5, RPL_S_641_35W_CORE, TDP_35W },
 	{ PCI_DID_INTEL_RPL_S_ID_5, RPL_S_641_65W_CORE, TDP_65W },
 	{ PCI_DID_INTEL_RPL_S_ID_5, RPL_S_641_125W_CORE, TDP_125W },
+	{ PCI_DID_INTEL_RPL_S_ID_6, RPL_S_8121_35W_CORE, TDP_35W },
+	{ PCI_DID_INTEL_RPL_S_ID_6, RPL_S_8121_65W_CORE, TDP_65W },
+	{ PCI_DID_INTEL_RPL_S_ID_6, RPL_S_8121_125W_CORE, TDP_125W },
 	{ PCI_DID_INTEL_RPL_S_ID_2, RPL_S_801_80W_CORE, TDP_80W },
 	{ PCI_DID_INTEL_RPL_S_ID_2, RPL_S_801_95W_CORE, TDP_90W },
 	{ PCI_DID_INTEL_ADL_S_ID_11, RPL_S_401_35W_CORE, TDP_35W },
@@ -551,15 +558,6 @@ struct soc_intel_alderlake_config {
 	 * (name often contains `AUXP_DC` or `_AUX_P`).
 	 */
 	struct typec_aux_bias_pads typec_aux_bias_pads[MAX_TYPE_C_PORTS];
-
-	/*
-	 * SOC Aux orientation override:
-	 * This is a bitfield that corresponds to up to 4 TCSS ports on ADL.
-	 * Even numbered bits (0, 2, 4, 6) control the retimer being handled by SOC.
-	 * Odd numbered bits (1, 3, 5, 7) control the orientation of the physical aux lines
-	 * on the motherboard.
-	 */
-	uint16_t tcss_aux_ori;
 
 	/*
 	 * Override GPIO PM configuration:

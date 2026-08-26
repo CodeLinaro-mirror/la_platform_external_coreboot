@@ -28,6 +28,9 @@ chip soc/intel/pantherlake
         # HD Audio
         register "pch_hda_audio_link_hda_enable" = "true"
 
+	# VCCSA Shutdown configuration
+	register "vccsa_shutdown" = "1"
+
 	register "usb2_ports[0]" = "USB2_PORT_TYPE_C(OC_SKIP)" # Type C port - various configurations - TCP0
 	register "usb2_ports[1]" = "USB2_PORT_TYPE_C(OC_SKIP)" # Type C port - various configurations - TCP1
 	register "usb2_ports[2]" = "USB2_PORT_MID(OC0)" # USB3.2 Gen2x1 Type-A Port - TAP1 Vertical CONN
@@ -244,40 +247,8 @@ chip soc/intel/pantherlake
 
 		device ref iaa off end
 
-		device ref thc0 on
-			register "thc_wake_on_touch[0]" = "true"
-			# THC0 is function 0; hence it needs to be enabled when THC1 is to be enabled.
-			chip drivers/intel/touch
-				register "name" = "INTEL_THC0_NAME"
-				register "mode" = "THC_HID_I2C_MODE"
-				register "enable_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_HIGH(GPP_F08)"
-				register "enable_delay_ms" = "2"
-				register "enable_off_delay_ms" = "2"
-				register "wake_on_touch" = "true"
-				# NOTE: Use GpioInt() in _CRS and does not use GPE.
-				register "wake_gpio" = "ACPI_GPIO_IRQ_LEVEL_LOW_WAKE(GPP_VGPIO3_THC0)"
-				register "active_ltr" = "1"
-				register "idle_ltr" = "0"
-				register "connected_device" = "TH_SENSOR_ELAN"
-				register "add_acpi_dma_property" = "true"
-				device generic 0 alias touch_0_i2c_elan on end
-			end
-		end
-		device ref thc1 on
-			register "thc_wake_on_touch[1]" = "true"
-			chip drivers/intel/touch
-				register "name" = "INTEL_THC1_NAME"
-				register "mode" = "THC_HID_I2C_MODE"
-				register "wake_on_touch" = "true"
-				# NOTE: Use GpioInt() in _CRS and does not use GPE.
-				register "wake_gpio" = "ACPI_GPIO_IRQ_LEVEL_LOW_WAKE(GPP_VGPIO3_THC1)"
-				register "active_ltr" = "1"
-				register "idle_ltr" = "0"
-				register "connected_device" = "TH_SENSOR_HYNITRON"
-				register "add_acpi_dma_property" = "true"
-				device generic 0 alias touch_1_i2c_hynitron on end
-			end
-		end
+		device ref thc0 off end
+		device ref thc1 off end
 
 		device ref tcss_xhci on
 			chip drivers/usb/acpi
@@ -299,6 +270,7 @@ chip soc/intel/pantherlake
 		end
 
 		device ref ish on
+			probe SENSOR_HUB ISH_PRESENT
 			chip drivers/intel/ish
 				register "add_acpi_dma_property" = "true"
 				device generic 0 on end
@@ -353,6 +325,7 @@ chip soc/intel/pantherlake
 		device ref ufs on
 			probe STORAGE_TYPE STORAGE_UFS
 			probe STORAGE_TYPE STORAGE_TYPE_UNKNOWN
+			register "ufs_inline_encryption" = "true"
 		end
 
 		device ref pcie_rp1 on
@@ -363,13 +336,6 @@ chip soc/intel/pantherlake
 			.clk_req = 3,
 			.flags = PCIE_RP_CLK_REQ_DETECT | PCIE_RP_LTR | PCIE_RP_AER,
 			}"
-			chip soc/intel/common/block/pcie/rtd3
-				register "is_storage" = "true"
-				register "enable_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_HIGH(GPP_H18)"
-				register "reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_A08)"
-				register "srcclk_pin" = "3"
-				device generic 0 on end
-			end
 		end # Gen4 M.2 SSD
 
 		device ref pcie_rp5 on
@@ -434,6 +400,8 @@ chip soc/intel/pantherlake
 				register "generic.hid" = ""ELAN2513""
 				register "generic.desc" = ""ELAN Touchscreen""
 				register "generic.irq" = "ACPI_IRQ_LEVEL_LOW(GPP_F18_IRQ)"
+				# NOTE: pmc_gpe0_dw0 will be overridden to GPP_F in variant.c.
+				register "generic.wake" = "GPE0_DW0_18"
 				register "generic.detect" = "1"
 				register "generic.reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_F16)"
 				register "generic.reset_delay_ms" = "20"
@@ -454,6 +422,8 @@ chip soc/intel/pantherlake
 				register "generic.hid" = ""ELAN2513""
 				register "generic.desc" = ""ELAN Touchscreen""
 				register "generic.irq" = "ACPI_IRQ_LEVEL_LOW(GPP_F18_IRQ)"
+				# NOTE: pmc_gpe0_dw0 will be overridden to GPP_F in variant.c.
+				register "generic.wake" = "GPE0_DW0_18"
 				register "generic.reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_F16)"
 				register "generic.reset_delay_ms" = "20"
 				register "generic.reset_off_delay_ms" = "2"

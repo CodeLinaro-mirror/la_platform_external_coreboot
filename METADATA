@@ -8,14 +8,14 @@ third_party {
   license_type: RESTRICTED
   last_upgrade_date {
     year: 2026
-    month: 1
-    day: 16
+    month: 8
+    day: 26
   }
   homepage: "https://www.coreboot.org/"
   identifier {
     type: "Git"
     value: "https://review.coreboot.org/coreboot.git"
-    version: "b5ad97a2688bd734d352a9c2ec447c3e360e118a"
+    version: "cec041be0bf89d2ca8b5b53134a99a34539df35c"
     primary_source: true
   }
 }

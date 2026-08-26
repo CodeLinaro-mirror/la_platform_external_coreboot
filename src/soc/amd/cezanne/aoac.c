@@ -1,21 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
-#include <stdint.h>
-#include <amdblocks/acpimmio.h>
 #include <amdblocks/aoac.h>
 #include <soc/aoac_defs.h>
-#include <soc/southbridge.h>
-#include <delay.h>
+#include <types.h>
 
 #if CONFIG(AMD_SOC_CONSOLE_UART) && FCH_AOAC_UART_FOR_CONSOLE == -1
 # error Unsupported UART_FOR_CONSOLE chosen
 #endif
 
 /*
- * Table of devices that need their AOAC registers enabled and waited
- * upon (usually about .55 milliseconds). Instead of individual delays
- * waiting for each device to become available, a single delay will be
- * executed.  The console UART is handled separately from this table.
+ * Devices that need their AOAC registers enabled during early FCH init.
+ * Console UART is included when AMD_SOC_CONSOLE_UART is selected.
  *
  * TODO: Find out which I2C controllers we really need to enable here.
  */
@@ -26,28 +21,13 @@ static const unsigned int aoac_devs[] = {
 	FCH_AOAC_DEV_I2C2,
 	FCH_AOAC_DEV_I2C3,
 	FCH_AOAC_DEV_ESPI,
+#if CONFIG(AMD_SOC_CONSOLE_UART)
+	FCH_AOAC_UART_FOR_CONSOLE,
+#endif
 };
 
-void wait_for_aoac_enabled(unsigned int dev)
+const unsigned int *soc_get_aoac_devices(size_t *num)
 {
-	while (!is_aoac_device_enabled(dev))
-		udelay(100);
-}
-
-void enable_aoac_devices(void)
-{
-	unsigned int i;
-
-	for (i = 0; i < ARRAY_SIZE(aoac_devs); i++)
-		power_on_aoac_device(aoac_devs[i]);
-
-	if (CONFIG(AMD_SOC_CONSOLE_UART))
-		power_on_aoac_device(FCH_AOAC_UART_FOR_CONSOLE);
-
-	/* Wait for AOAC devices to indicate power and clock OK */
-	for (i = 0; i < ARRAY_SIZE(aoac_devs); i++)
-		wait_for_aoac_enabled(aoac_devs[i]);
-
-	if (CONFIG(AMD_SOC_CONSOLE_UART))
-		wait_for_aoac_enabled(FCH_AOAC_UART_FOR_CONSOLE);
+	*num = ARRAY_SIZE(aoac_devs);
+	return aoac_devs;
 }

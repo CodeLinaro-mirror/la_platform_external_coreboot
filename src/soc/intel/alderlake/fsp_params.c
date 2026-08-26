@@ -20,6 +20,7 @@
 #include <fsp/util.h>
 #include <gpio.h>
 #include <intelblocks/aspm.h>
+#include <intelblocks/cse.h>
 #include <intelblocks/irq.h>
 #include <intelblocks/lpss.h>
 #include <intelblocks/mp_init.h>
@@ -484,7 +485,6 @@ static uint16_t get_vccin_aux_imon_iccmax(const struct soc_intel_alderlake_confi
 	case PCI_DID_INTEL_ADL_P_ID_6:
 	case PCI_DID_INTEL_ADL_P_ID_7:
 	case PCI_DID_INTEL_ADL_P_ID_8:
-	case PCI_DID_INTEL_ADL_P_ID_9:
 	case PCI_DID_INTEL_ADL_P_ID_10:
 	case PCI_DID_INTEL_RPL_P_ID_1:
 	case PCI_DID_INTEL_RPL_P_ID_2:
@@ -535,6 +535,7 @@ static uint16_t get_vccin_aux_imon_iccmax(const struct soc_intel_alderlake_confi
 	case PCI_DID_INTEL_RPL_S_ID_3:
 	case PCI_DID_INTEL_RPL_S_ID_4:
 	case PCI_DID_INTEL_RPL_S_ID_5:
+	case PCI_DID_INTEL_RPL_S_ID_6:
 		return ICC_MAX_RPL_S;
 	default:
 		printk(BIOS_ERR, "Unknown MCH ID: 0x%4x, skipping VccInAuxImonIccMax config\n",
@@ -632,7 +633,7 @@ static void fill_fsps_tcss_params(FSP_S_CONFIG *s_cfg,
 		DEV_PTR(tcss_usb3_port4),
 	};
 
-	s_cfg->TcssAuxOri = config->tcss_aux_ori;
+	s_cfg->TcssAuxOri = tcss_get_aux_orientation(config->tcss_ports);
 
 	/* Explicitly clear this field to avoid using defaults */
 	memset(s_cfg->IomTypeCPortPadCfg, 0, sizeof(s_cfg->IomTypeCPortPadCfg));
@@ -840,6 +841,12 @@ static void fill_fsps_gna_params(FSP_S_CONFIG *s_cfg,
 	s_cfg->GnaEnable = is_devfn_enabled(SA_DEVFN_GNA);
 }
 
+static void fill_fsps_trace_params(FSP_S_CONFIG *s_cfg,
+		const struct soc_intel_alderlake_config *config)
+{
+	s_cfg->CpuCrashLogEnable = CONFIG(SOC_INTEL_CRASHLOG) && is_devfn_enabled(SA_DEVFN_TMT);
+}
+
 static void fill_fsps_lan_params(FSP_S_CONFIG *s_cfg,
 		const struct soc_intel_alderlake_config *config)
 {
@@ -967,8 +974,8 @@ static void fill_fsps_pcie_params(FSP_S_CONFIG *s_cfg,
 		s_cfg->PcieRpHotPlug[i] = !!(rp_cfg->flags & PCIE_RP_HOTPLUG)
 				|| CONFIG(SOC_INTEL_COMPLIANCE_TEST_MODE);
 		s_cfg->PcieRpClkReqDetect[i] = !!(rp_cfg->flags & PCIE_RP_CLK_REQ_DETECT);
-		/* PcieRpSlotImplemented default to 1 (slot implemented) in FSP; 0: built-in */
-		if (!!(rp_cfg->flags & PCIE_RP_BUILT_IN))
+		/* PcieRpSlotImplemented defaults to 1 (slot implemented) in FSP; 0: built-in */
+		if (rp_cfg->flags & PCIE_RP_BUILT_IN)
 			s_cfg->PcieRpSlotImplemented[i] = false;
 		s_cfg->PcieRpDetectTimeoutMs[i] = rp_cfg->pcie_rp_detect_timeout_ms;
 		configure_pch_rp_power_management(s_cfg, rp_cfg, i);
@@ -1054,7 +1061,7 @@ static void fill_fsps_misc_power_params(FSP_S_CONFIG *s_cfg,
 	s_cfg->Hwp = 1;
 	s_cfg->Cx = 1;
 	s_cfg->PsOnEnable = 1;
-	s_cfg->PkgCStateLimit = LIMIT_AUTO;
+	s_cfg->PkgCStateLimit = config->s0ix_enable ? LIMIT_AUTO : LIMIT_C8;
 
 	/* Set Energy Efficient Turbo mode */
 	s_cfg->EnergyEfficientTurbo = config->energy_efficient_turbo;
@@ -1292,7 +1299,7 @@ static void soc_silicon_init_params(FSP_S_CONFIG *s_cfg,
 	mainboard_update_soc_chip_config(config);
 
 	/* Runtime configuration of S0ix */
-	config->s0ix_enable = get_uint_option("s0ix_enable", config->s0ix_enable);
+	config->s0ix_enable = cse_get_s0ix_enable_state(config->s0ix_enable);
 
 	void (*const fill_fsps_params[])(FSP_S_CONFIG *s_cfg,
 			const struct soc_intel_alderlake_config *config) = {
@@ -1310,6 +1317,7 @@ static void soc_silicon_init_params(FSP_S_CONFIG *s_cfg,
 		fill_fsps_sata_params,
 		fill_fsps_thermal_params,
 		fill_fsps_gna_params,
+		fill_fsps_trace_params,
 		fill_fsps_lan_params,
 		fill_fsps_cnvi_params,
 		fill_fsps_vmd_params,

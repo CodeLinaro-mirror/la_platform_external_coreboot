@@ -1,13 +1,79 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 #include <variants.h>
+#include <common/nvme_seq.h>
+
+#if ENV_RAMSTAGE
+/* clang-format off */
+static const struct pad_config nvme_pads[] = {
+	PAD_CFG_GPO(GPP_D14, 1, DEEP),					/* Enable */
+	PAD_CFG_NF(GPP_H19, NONE, DEEP, NF1),				/* Clock Request 4 */
+	PAD_CFG_GPO(GPP_F20, 0, PLTRST),				/* Reset asserted */
+
+	PAD_CFG_GPO(GPP_E3, 1, DEEP),					/* WiFi RF Kill */
+	PAD_CFG_NF(GPP_D7, NONE, DEEP, NF1),				/* Clock Request 2 */
+	PAD_CFG_GPO(GPP_H2, 0, PLTRST),					/* Reset asserted */
+};
+
+static const struct pad_config post_nvme_pads[] = {
+	PAD_CFG_GPO(GPP_F20, 1, PLTRST),				/* Reset deasserted */
+	PAD_CFG_GPO(GPP_H2, 1, PLTRST),					/* Reset deasserted */
+};
+/* clang-format on */
+
+const struct pad_config *variant_nvme_power_sequence_pads(size_t *num)
+{
+	*num = ARRAY_SIZE(nvme_pads);
+	return nvme_pads;
+}
+
+const struct pad_config *variant_nvme_power_sequence_post_pads(size_t *num)
+{
+	*num = ARRAY_SIZE(post_nvme_pads);
+	return post_nvme_pads;
+}
+#endif
 
 /* Early pad configuration in bootblock */
+/* clang-format off */
 const struct pad_config early_gpio_table[] = {
 	/* Debug Connector */
 	PAD_CFG_NF(GPP_H10, NONE, DEEP, NF2),				/* RXD */
 	PAD_CFG_NF(GPP_H11, NONE, DEEP, NF2),				/* TXD */
+
+	/* SSD */
+	PAD_CFG_GPI(GPP_H19, NONE, DEEP),					/* Clock Request 4 */
+	PAD_CFG_GPO(GPP_F20, 0, PLTRST),				/* Reset asserted */
+	PAD_CFG_GPO(GPP_D14, 0, DEEP),					/* Enable (PWREN off) */
+
+	/* CPU PCIe VGPIO for PEG60 */
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_48, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_49, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_50, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_51, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_52, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_53, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_54, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_55, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_56, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_57, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_58, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_59, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_60, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_61, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_62, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_63, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_76, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_77, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_78, NONE, PLTRST, NF1),
+	PAD_CFG_NF_VWEN(GPP_vGPIO_PCIE_79, NONE, PLTRST, NF1),
+
+	/* Wireless */
+	PAD_CFG_GPI(GPP_D7, NONE, DEEP),					/* Clock Request 2 */
+	PAD_CFG_GPO(GPP_H2, 0, PLTRST),					/* Reset asserted */
+	PAD_CFG_GPO(GPP_E3, 0, DEEP),					/* WiFi disabled */
 };
+/* clang-format on */
 
 const struct pad_config *variant_early_gpio_table(size_t *num)
 {
@@ -16,6 +82,7 @@ const struct pad_config *variant_early_gpio_table(size_t *num)
 }
 
 /* Pad configuration in ramstage. */
+/* clang-format off */
 const struct pad_config gpio_table[] = {
 	/* General Purpose I/O Deep */
 	PAD_CFG_NF(GPD0, NONE, DEEP, NF1),				/* Battery Low */
@@ -40,14 +107,14 @@ const struct pad_config gpio_table[] = {
 	PAD_CFG_GPI_APIC_LOW(GPP_E12, NONE, PLTRST),			/* Interrupt */
 
 	/* SSD */
-	PAD_CFG_NF(GPP_H19, NONE, DEEP, NF1),				/* Clock Request 4 */
-	PAD_CFG_GPO(GPP_F20, 1, PLTRST),				/* Reset */
-	PAD_CFG_GPO(GPP_D14, 1, DEEP),					/* Enable */
+	PAD_NC(GPP_H19, NONE),						/* Clock Request 4 */
+	PAD_CFG_GPO(GPP_F20, 0, PLTRST),				/* Reset asserted */
+	PAD_CFG_GPO(GPP_D14, 0, DEEP),					/* Enable (PWREN off) */
 
 	/* Wireless */
-	PAD_CFG_NF(GPP_D7, NONE, DEEP, NF1),				/* Clock Request 2 */
-	PAD_CFG_GPO(GPP_H2, 1, PLTRST),					/* Reset */
-	PAD_CFG_GPO(GPP_E3, 1, DEEP),					/* WiFi RF Kill */
+	PAD_NC(GPP_D7, NONE),						/* Clock Request 2 */
+	PAD_CFG_GPO(GPP_H2, 0, PLTRST),					/* Reset asserted */
+	PAD_CFG_GPO(GPP_E3, 0, DEEP),					/* WiFi disabled */
 	PAD_CFG_GPO(GPP_A13, 1, DEEP),					/* Bluetooth RF Kill */
 
 	/* Display */
@@ -163,7 +230,7 @@ const struct pad_config gpio_table[] = {
 	PAD_NC(GPP_D2, NONE),
 	PAD_NC(GPP_D3, NONE),
 	PAD_NC(GPP_D4, NONE),
-	PAD_NC(GPP_D3, NONE),
+	PAD_NC(GPP_D5, NONE),
 	PAD_NC(GPP_D6, NONE),
 	PAD_NC(GPP_D8, NONE),
 	PAD_NC(GPP_D9, NONE),
@@ -260,6 +327,7 @@ const struct pad_config gpio_table[] = {
 	PAD_NC(GPP_R6, NONE),
 	PAD_NC(GPP_R7, NONE),
 };
+/* clang-format on */
 
 const struct pad_config *variant_gpio_table(size_t *num)
 {

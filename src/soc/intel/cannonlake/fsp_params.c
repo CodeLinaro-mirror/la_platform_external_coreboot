@@ -8,6 +8,7 @@
 #include <fsp/api.h>
 #include <fsp/util.h>
 #include <option.h>
+#include <intelblocks/cse.h>
 #include <intelblocks/irq.h>
 #include <intelblocks/lpss.h>
 #include <intelblocks/power_limit.h>
@@ -234,6 +235,8 @@ static void parse_devicetree(const config_t *config, FSP_S_CONFIG *s_cfg)
 	uint32_t dev_offset = 0;
 	uint32_t i = 0;
 
+	s_cfg->GnaEnable = is_devfn_enabled(SA_DEVFN_GNA);
+
 	for (i = 0; i < CONFIG_SOC_INTEL_I2C_DEV_MAX; i++, dev_offset++) {
 		s_cfg->SerialIoI2cMode[i] =
 				get_param_value(config, dev_offset);
@@ -382,7 +385,7 @@ void platform_fsp_silicon_init_params_cb(FSPS_UPD *supd)
 	s_cfg->PchPmSlpS0Vm075VSupport = config->PchPmSlpS0Vm075VSupport;
 
 	/* S0ix */
-	config->s0ix_enable = get_uint_option("s0ix_enable", config->s0ix_enable);
+	config->s0ix_enable = cse_get_s0ix_enable_state(config->s0ix_enable);
 	s_cfg->PchPmSlpS0Enable = config->s0ix_enable;
 
 	/* Lan */
@@ -626,8 +629,8 @@ void platform_fsp_silicon_init_params_cb(FSPS_UPD *supd)
 
 	s_cfg->Heci3Enabled = is_devfn_enabled(PCH_DEVFN_CSE_3);
 	/*
-	 * coreboot will handle disabling of HECI1 device if `DISABLE_HECI1_AT_PRE_BOOT`
-	 * config is selected hence, don't let FSP to disable the HECI1 device and set
+	 * coreboot will handle disabling of HECI1 device if DISABLE_HECI1_AT_PRE_BOOT /
+	 * disable_heci1_at_pre_boot (CFR) applies; don't let FSP disable HECI1 and set
 	 * the `Heci1Disabled` UPD to `0`.
 	 */
 	s_cfg->Heci1Disabled = 0;

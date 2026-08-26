@@ -62,8 +62,8 @@ func (b bd82x6x) Scan(ctx Context, addr PCIDevData) {
 	inteltool := ctx.InfoSource.GetInteltool()
 	GPIO(ctx, inteltool)
 
-	KconfigBool["SOUTHBRIDGE_INTEL_"+b.variant] = true
-	KconfigBool["SERIRQ_CONTINUOUS_MODE"] = true
+	KconfigSelect["SOUTHBRIDGE_INTEL_"+b.variant] = ""
+	KconfigSelect["SERIRQ_CONTINUOUS_MODE"] = ""
 	KconfigInt["USBDEBUG_HCD_INDEX"] = 2
 	KconfigComment["USBDEBUG_HCD_INDEX"] = "FIXME: check this"
 	dmi := ctx.InfoSource.GetDMI()
@@ -104,11 +104,11 @@ func (b bd82x6x) Scan(ctx Context, addr PCIDevData) {
 		pcieHotplugMap += "0 }"
 	}
 
-	pchComment := "Intel Series "
+	pchComment := "Intel "
 	if b.variant == "BD82X6X" {
-		pchComment += "6 Cougar Point PCH"
+		pchComment += "6 Series Cougar Point PCH"
 	} else {
-		pchComment += "7 Panther Point PCH"
+		pchComment += "7 Series Panther Point PCH"
 	}
 
 	cur := DevTreeNode{
@@ -117,10 +117,10 @@ func (b bd82x6x) Scan(ctx Context, addr PCIDevData) {
 
 		Registers: map[string]string{
 			"sata_interface_speed_support": "0x3",
-			"gen1_dec":                     FormatHexLE32(PCIMap[PCIAddr{Bus: 0, Dev: 0x1f, Func: 0}].ConfigDump[0x84:0x88]),
-			"gen2_dec":                     FormatHexLE32(PCIMap[PCIAddr{Bus: 0, Dev: 0x1f, Func: 0}].ConfigDump[0x88:0x8c]),
-			"gen3_dec":                     FormatHexLE32(PCIMap[PCIAddr{Bus: 0, Dev: 0x1f, Func: 0}].ConfigDump[0x8c:0x90]),
-			"gen4_dec":                     FormatHexLE32(PCIMap[PCIAddr{Bus: 0, Dev: 0x1f, Func: 0}].ConfigDump[0x90:0x94]),
+			"gen1_dec":                     FormatGenDec("gen1_dec", PCIMap[PCIAddr{Bus: 0, Dev: 0x1f, Func: 0}].ConfigDump[0x84:0x88]),
+			"gen2_dec":                     FormatGenDec("gen2_dec", PCIMap[PCIAddr{Bus: 0, Dev: 0x1f, Func: 0}].ConfigDump[0x88:0x8c]),
+			"gen3_dec":                     FormatGenDec("gen3_dec", PCIMap[PCIAddr{Bus: 0, Dev: 0x1f, Func: 0}].ConfigDump[0x8c:0x90]),
+			"gen4_dec":                     FormatGenDec("gen4_dec", PCIMap[PCIAddr{Bus: 0, Dev: 0x1f, Func: 0}].ConfigDump[0x90:0x94]),
 			"pcie_port_coalesce":           "1",
 			"pcie_hotplug_map":             pcieHotplugMap,
 

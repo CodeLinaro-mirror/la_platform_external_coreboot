@@ -6,6 +6,7 @@
 #include <device/device.h>
 #include <device/pci.h>
 #include <device/pci_ids.h>
+#include <drivers/usb/acpi/chip.h>
 #include <intelblocks/cnvi.h>
 #include <soc/cnvi.h>
 #include <soc/pcr_ids.h>
@@ -462,7 +463,7 @@ static void cnvw_fill_ssdt(const struct device *dev)
 	acpigen_write_scope_end();
 }
 
-static struct device_operations cnvi_wifi_ops = {
+struct device_operations cnvi_wifi_ops = {
 	.read_resources		= pci_dev_read_resources,
 	.set_resources		= pci_dev_set_resources,
 	.enable_resources	= pci_dev_enable_resources,
@@ -473,61 +474,10 @@ static struct device_operations cnvi_wifi_ops = {
 };
 
 static const unsigned short wifi_pci_device_ids[] = {
-	PCI_DID_INTEL_WCL_CNVI_WIFI_0,
-	PCI_DID_INTEL_WCL_CNVI_WIFI_1,
-	PCI_DID_INTEL_WCL_CNVI_WIFI_2,
-	PCI_DID_INTEL_WCL_CNVI_WIFI_3,
-	PCI_DID_INTEL_PTL_H_CNVI_WIFI_0,
-	PCI_DID_INTEL_PTL_H_CNVI_WIFI_1,
-	PCI_DID_INTEL_PTL_H_CNVI_WIFI_2,
-	PCI_DID_INTEL_PTL_H_CNVI_WIFI_3,
-	PCI_DID_INTEL_PTL_U_H_CNVI_WIFI_0,
-	PCI_DID_INTEL_PTL_U_H_CNVI_WIFI_1,
-	PCI_DID_INTEL_PTL_U_H_CNVI_WIFI_2,
-	PCI_DID_INTEL_PTL_U_H_CNVI_WIFI_3,
 	PCI_DID_INTEL_LNL_CNVI_WIFI_0,
 	PCI_DID_INTEL_LNL_CNVI_WIFI_1,
 	PCI_DID_INTEL_LNL_CNVI_WIFI_2,
 	PCI_DID_INTEL_LNL_CNVI_WIFI_3,
-	PCI_DID_INTEL_MTL_CNVI_WIFI_0,
-	PCI_DID_INTEL_MTL_CNVI_WIFI_1,
-	PCI_DID_INTEL_MTL_CNVI_WIFI_2,
-	PCI_DID_INTEL_MTL_CNVI_WIFI_3,
-	PCI_DID_INTEL_ARL_CNVI_WIFI,
-	PCI_DID_INTEL_ARP_S_CNVI_WIFI,
-	PCI_DID_INTEL_CML_LP_CNVI_WIFI,
-	PCI_DID_INTEL_CML_H_CNVI_WIFI,
-	PCI_DID_INTEL_CNL_LP_CNVI_WIFI,
-	PCI_DID_INTEL_CNL_H_CNVI_WIFI,
-	PCI_DID_INTEL_GLK_CNVI_WIFI,
-	PCI_DID_INTEL_JSL_CNVI_WIFI_0,
-	PCI_DID_INTEL_JSL_CNVI_WIFI_1,
-	PCI_DID_INTEL_JSL_CNVI_WIFI_2,
-	PCI_DID_INTEL_JSL_CNVI_WIFI_3,
-	PCI_DID_INTEL_TGL_CNVI_WIFI_0,
-	PCI_DID_INTEL_TGL_CNVI_WIFI_1,
-	PCI_DID_INTEL_TGL_CNVI_WIFI_2,
-	PCI_DID_INTEL_TGL_CNVI_WIFI_3,
-	PCI_DID_INTEL_TGL_H_CNVI_WIFI_0,
-	PCI_DID_INTEL_TGL_H_CNVI_WIFI_1,
-	PCI_DID_INTEL_TGL_H_CNVI_WIFI_2,
-	PCI_DID_INTEL_TGL_H_CNVI_WIFI_3,
-	PCI_DID_INTEL_ADL_P_CNVI_WIFI_0,
-	PCI_DID_INTEL_ADL_P_CNVI_WIFI_1,
-	PCI_DID_INTEL_ADL_P_CNVI_WIFI_2,
-	PCI_DID_INTEL_ADL_P_CNVI_WIFI_3,
-	PCI_DID_INTEL_ADL_S_CNVI_WIFI_0,
-	PCI_DID_INTEL_ADL_S_CNVI_WIFI_1,
-	PCI_DID_INTEL_ADL_S_CNVI_WIFI_2,
-	PCI_DID_INTEL_ADL_S_CNVI_WIFI_3,
-	PCI_DID_INTEL_ADL_N_CNVI_WIFI_0,
-	PCI_DID_INTEL_ADL_N_CNVI_WIFI_1,
-	PCI_DID_INTEL_ADL_N_CNVI_WIFI_2,
-	PCI_DID_INTEL_ADL_N_CNVI_WIFI_3,
-	PCI_DID_INTEL_RPL_S_CNVI_WIFI_0,
-	PCI_DID_INTEL_RPL_S_CNVI_WIFI_1,
-	PCI_DID_INTEL_RPL_S_CNVI_WIFI_2,
-	PCI_DID_INTEL_RPL_S_CNVI_WIFI_3,
 	0
 };
 
@@ -540,6 +490,92 @@ static const struct pci_driver pch_cnvi_wifi __pci_driver = {
 static const char *cnvi_bt_acpi_name(const struct device *dev)
 {
 	return "CNVB";
+}
+
+/*
+ * _RST body for a CNVi Bluetooth reaching the host as a USB device: it has no
+ * PCI function and no reset GPIO, so reset it through the sideband PLDR,
+ * serialized against Wi-Fi via \_SB.PCI0.CNMT, and report the outcome in PRRS
+ * like the PCI CNVi Bluetooth _RST above.
+ */
+void acpi_device_intel_bt_pldr_reset(void)
+{
+	/* Local0 = Acquire(\_SB.PCI0.CNMT, 1000) */
+	acpigen_write_store();
+	acpigen_write_acquire("\\_SB.PCI0.CNMT", 1000);
+	acpigen_emit_byte(LOCAL0_OP);
+
+	acpigen_write_if_lequal_op_int(LOCAL0_OP, 0);
+	{
+		acpigen_write_store_int_to_namestr(0, "PRRS");
+
+acpigen_write_store();
+		acpigen_emit_namestring("\\_SB.PCI0.PCRR");
+		acpigen_write_integer(PID_CNVI);
+		acpigen_write_integer(CNVI_ABORT_PLDR);
+		acpigen_emit_byte(LOCAL0_OP);
+
+		acpigen_emit_byte(AND_OP);
+		acpigen_emit_byte(LOCAL0_OP);
+		acpigen_write_integer(CNVI_ABORT_REQUEST);
+		acpigen_emit_byte(LOCAL0_OP);
+
+		/* Only request a PLDR if none is already pending. */
+		acpigen_write_if_lequal_op_int(LOCAL0_OP, 0);
+		{
+			acpigen_emit_namestring("\\_SB.PCI0.PCRO");
+			acpigen_write_integer(PID_CNVI);
+			acpigen_write_integer(CNVI_ABORT_PLDR);
+			acpigen_write_integer(CNVI_ABORT_REQUEST | CNVI_ABORT_ENABLE);
+
+acpigen_emit_ext_op(SLEEP_OP);
+			acpigen_emit_namestring("RDLY");
+
+acpigen_write_store();
+			acpigen_emit_namestring("\\_SB.PCI0.PCRR");
+			acpigen_write_integer(PID_CNVI);
+			acpigen_write_integer(CNVI_ABORT_PLDR);
+			acpigen_emit_byte(LOCAL0_OP);
+
+			acpigen_emit_byte(AND_OP);
+			acpigen_emit_byte(LOCAL0_OP);
+			acpigen_write_integer(CNVI_ABORT_REQUEST);
+			acpigen_emit_byte(LOCAL1_OP);
+
+			acpigen_emit_byte(AND_OP);
+			acpigen_emit_byte(LOCAL0_OP);
+			acpigen_write_integer(CNVI_READY);
+			acpigen_emit_byte(LOCAL3_OP);
+
+			acpigen_write_if_lequal_op_int(LOCAL1_OP, 0);
+			{
+				acpigen_write_if_lequal_op_int(LOCAL3_OP, CNVI_READY);
+				{
+					acpigen_write_store_int_to_namestr(CNVI_PLDR_COMPLETE,
+									   "PRRS");
+				}
+				acpigen_write_else();
+				{
+					acpigen_write_store_int_to_namestr(CNVI_PLDR_TIMEOUT,
+									   "PRRS");
+				}
+				acpigen_pop_len();
+			}
+			acpigen_write_else();
+			{
+				acpigen_write_store_int_to_namestr(CNVI_PLDR_TIMEOUT, "PRRS");
+			}
+			acpigen_pop_len();
+		}
+		acpigen_write_else();
+		{
+			acpigen_write_store_int_to_namestr(CNVI_PLDR_NOT_COMPLETE, "PRRS");
+		}
+		acpigen_pop_len();
+
+		acpigen_write_release("\\_SB.PCI0.CNMT");
+	}
+	acpigen_pop_len();
 }
 
 static void cnvb_fill_ssdt(const struct device *dev)
@@ -858,6 +894,7 @@ static struct device_operations cnvi_bt_ops = {
 };
 
 static const unsigned short bt_pci_device_ids[] = {
+	PCI_DID_INTEL_NVL_CNVI_BT,
 	PCI_DID_INTEL_WCL_CNVI_BT,
 	PCI_DID_INTEL_PTL_H_CNVI_BT,
 	PCI_DID_INTEL_PTL_U_H_CNVI_BT,

@@ -27,7 +27,7 @@ chip soc/intel/tigerlake
 
 # FSP Memory (soc/intel/tigerlake/romstage/fsp_params.c)
 	# Enable C6 DRAM
-	register "enable_c6dram" = "1"
+	register "enable_c6dram" = "true"
 
 # FSP Silicon (soc/intel/tigerlake/fsp_params.c)
 	# Acoustic settings
@@ -79,7 +79,6 @@ chip soc/intel/tigerlake
 # Actual device tree
 	device domain 0 on
 		#From CPU EDS(575683)
-		device ref system_agent on end
 		device ref igpu on
 			# DDIA is eDP
 			register "DdiPortAConfig" = "DDI_PORT_CFG_EDP"
@@ -90,10 +89,7 @@ chip soc/intel/tigerlake
 		end
 		device ref dptf on end
 		device ref gna on end
-		device ref north_xhci on
-			# TODO: No TBT, but needed for USB 2.0 on Type-C port?
-			register "TcssXhciEn" = "1"
-		end
+		device ref north_xhci on end # TODO: No TBT, but needed for USB 2.0 on Type-C port?
 
 		# From PCH EDS(615985)
 		device ref shared_ram on end
@@ -131,19 +127,17 @@ chip soc/intel/tigerlake
 			register "SerialIoUartMode[PchSerialIoIndexUART2]" = "PchSerialIoSkipInit"
 		end
 		device ref pch_espi on
-			register "gen1_dec" = "0x00040069" # EC PM channel
-			register "gen2_dec" = "0x00fc0E01" # AP/EC command
-			register "gen3_dec" = "0x00fc0F01" # AP/EC debug
+			register "gen1_dec" = "LPC_IO(0x68, 0x8)"    # EC PM channel
+			register "gen2_dec" = "LPC_IO(0xe00, 0x100)" # AP/EC command
+			register "gen3_dec" = "LPC_IO(0xf00, 0x100)" # AP/EC debug
 			chip drivers/pc80/tpm
 				device pnp 0c31.0 on end
 			end
 		end
 		device ref p2sb on end
-		device ref pmc hidden end
 		device ref hda on
 			register "PchHdaAudioLinkHdaEnable" = "1"
 		end
 		device ref smbus on end
-		device ref fast_spi on end
 	end
 end

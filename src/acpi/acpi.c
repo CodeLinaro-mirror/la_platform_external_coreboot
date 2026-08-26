@@ -261,6 +261,9 @@ static void *get_tpm2_log(u32 *size)
 
 static void acpi_create_tpm2(acpi_header_t *header, void *unused)
 {
+	u64 control_area;
+	u32 start_method;
+
 	if (tlcl_get_family() != TPM_2)
 		return;
 
@@ -270,37 +273,44 @@ static void acpi_create_tpm2(acpi_header_t *header, void *unused)
 
 	acpi_tpm2_t *tpm2 = (acpi_tpm2_t *)header;
 	u32 tpm2_log_len;
-	void *lasa;
 
 	/*
 	 * Some payloads like SeaBIOS depend on log area to use TPM2.
 	 * Get the memory size and address of TPM2 log area or initialize it.
 	 */
-	lasa = get_tpm2_log(&tpm2_log_len);
+	void *lasa = get_tpm2_log(&tpm2_log_len);
 	if (!lasa)
 		tpm2_log_len = 0;
+
+	if (CONFIG(AMD_CRB_FTPM) && crb_tpm_is_active()) {
+		control_area = crb_tpm_base_address() + 0x40;
+		start_method = ACPI_TPM2_SM_ACPI_START;
+	} else if (CONFIG(CRB_TPM) && crb_tpm_is_active()) {
+		control_area = crb_tpm_base_address() + 0x40;
+		start_method = ACPI_TPM2_SM_CRB;
+	} else {
+		control_area = 0;
+		start_method = ACPI_TPM2_SM_MMIO_TIS;
+	}
+	acpi_write_tpm2(tpm2, lasa, tpm2_log_len, control_area, start_method);
+}
+
+void acpi_write_tpm2(acpi_tpm2_t *tpm2, const void *lasa, const u32 tpm2_log_len,
+		     const u64 control_area, const u32 start_method)
+{
+	acpi_header_t *header = &tpm2->header;
+	memset(tpm2, 0, sizeof(acpi_tpm2_t));
 
 	if (acpi_fill_header(header, "TPM2", TPM2, sizeof(acpi_tpm2_t)) != CB_SUCCESS)
 		return;
 
-	/* Hard to detect for coreboot. Just set it to 0 */
-	tpm2->platform_class = 0;
-
-	if (CONFIG(AMD_CRB_FTPM) && crb_tpm_is_active()) {
-		tpm2->control_area = crb_tpm_base_address() + 0x40;
-		tpm2->start_method = ACPI_TPM2_SM_ACPI_START;
-	} else if (CONFIG(CRB_TPM) && crb_tpm_is_active()) {
-		tpm2->control_area = crb_tpm_base_address() + 0x40;
-		tpm2->start_method = ACPI_TPM2_SM_CRB;
-	} else {
-		tpm2->control_area = 0;
-		tpm2->start_method = ACPI_TPM2_SM_MMIO_TIS;
-	}
-	memset(tpm2->msp, 0, sizeof(tpm2->msp));
-
-	/* Fill the log area size and start address fields. */
+	tpm2->control_area = control_area;
+	tpm2->start_method = start_method;
 	tpm2->laml = tpm2_log_len;
 	tpm2->lasa = (uintptr_t)lasa;
+
+	tpm2->header.checksum = 0;
+	tpm2->header.checksum = acpi_checksum((void *)tpm2, tpm2->header.length);
 }
 
 static void acpi_ssdt_write_cbtable(void)
@@ -697,8 +707,10 @@ void acpi_create_vfct(const struct device *device,
 	current = acpi_fill_vfct_func(device, vfct, current);
 
 	/* If no BIOS image, return with header->length == 0. */
-	if (!vfct->VBIOSImageOffset)
+	if (!vfct->VBIOSImageOffset) {
+		header->length = 0;
 		return;
+	}
 
 	/* (Re)calculate length and checksum. */
 	header->length = current - (unsigned long)vfct;
@@ -864,6 +876,22 @@ static unsigned long acpi_write_dbg2_uart(acpi_rsdp_t *rsdp, unsigned long curre
 	address.addrl = (uint32_t)base;
 	address.addrh = (uint32_t)((base >> 32) & 0xffffffff);
 	address.access_size = access_size;
+	switch (access_size) {
+	case ACPI_ACCESS_SIZE_BYTE_ACCESS:
+		address.bit_width = 8;
+		break;
+	case ACPI_ACCESS_SIZE_WORD_ACCESS:
+		address.bit_width = 16;
+		break;
+	case ACPI_ACCESS_SIZE_DWORD_ACCESS:
+		address.bit_width = 32;
+		break;
+	case ACPI_ACCESS_SIZE_QWORD_ACCESS:
+		address.bit_width = 64;
+		break;
+	default:
+		break;
+	}
 
 	int subtype;
 	/* 16550-compatible with parameters defined in Generic Address Structure */
@@ -1111,6 +1139,24 @@ static void acpi_create_bert(acpi_header_t *header, void *unused)
 
 	bert->error_region = (uintptr_t)region;
 	bert->region_length = (size_t)size;
+}
+
+static void acpi_create_bdat(acpi_header_t *header, void *unused)
+{
+	if (!CONFIG(ACPI_BDAT))
+		return;
+
+	acpi_bdat_t *bdat = (acpi_bdat_t *)header;
+	void *region;
+
+	if (acpi_soc_get_bdat_region(&region) != CB_SUCCESS)
+		return;
+
+	if (acpi_fill_header(header, "BDAT", BDAT, sizeof(acpi_bdat_t)) != CB_SUCCESS)
+		return;
+
+	bdat->bdat_gas.addrl = (uintptr_t)region & 0xffffffff;
+	bdat->bdat_gas.addrh = ((uint64_t)(uintptr_t)region) >> 32;
 }
 
 __weak void arch_fill_fadt(acpi_fadt_t *fadt) { }
@@ -1473,6 +1519,7 @@ unsigned long write_acpi_tables(const unsigned long start)
 		{ acpi_create_madt, NULL, sizeof(acpi_header_t) },
 		{ acpi_create_hest, NULL, sizeof(acpi_hest_t) },
 		{ acpi_create_bert, NULL, sizeof(acpi_bert_t) },
+		{ acpi_create_bdat, NULL, sizeof(acpi_bdat_t) },
 		{ acpi_create_spcr, NULL, sizeof(acpi_spcr_t) },
 		{ acpi_create_gtdt, NULL, sizeof(acpi_gtdt_t) },
 		{ acpi_create_pptt, NULL, sizeof(acpi_pptt_t) },
@@ -1824,6 +1871,8 @@ int get_acpi_table_revision(enum acpi_tables table)
 	case NHLT:
 		return 5;
 	case BERT:
+		return 1;
+	case BDAT:
 		return 1;
 	case CEDT: /* CXL 3.0 section 9.17.1 */
 		return 1;

@@ -4,6 +4,7 @@
 #define __BOOTMODE_H__
 
 #include <stdbool.h>
+#include <commonlib/coreboot_tables.h>
 
 /* functions implemented per mainboard: */
 int get_write_protect_state(void);
@@ -24,5 +25,17 @@ void gfx_set_init_done(int done);
  * not resuming, > 0 if resuming, and < 0 on error.
  */
 int platform_is_resuming(void);
+
+/*
+ * Check if the platform is resuming from S3 and force a reboot when
+ * S3 resume is not supported (e.g. !CONFIG(HAVE_ACPI_RESUME)).
+ */
+void prevent_unsupported_s3_resume(void);
+
+/*
+ * Handoff buffer to the payload.
+ */
+enum boot_mode_t get_boot_mode(void);
+void set_boot_mode(const enum boot_mode_t mode);
 
 #endif /* __BOOTMODE_H__ */

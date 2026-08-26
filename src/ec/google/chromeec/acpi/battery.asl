@@ -40,6 +40,9 @@ Method (BTSW, 1)
 //   Arg0 = battery index
 Method (BSTA, 1, Serialized)
 {
+#if CONFIG(SYSTEM_TYPE_MINIPC) || CONFIG(SYSTEM_TYPE_ALL_IN_ONE)
+	Return (0)
+#else
 	If (Acquire (^BATM, 1000)) {
 		Return (0)
 	}
@@ -52,6 +55,7 @@ Method (BSTA, 1, Serialized)
 
 	Release (^BATM)
 	Return (Local0)
+#endif
 }
 
 #if CONFIG(EC_GOOGLE_CHROMEEC_READ_BATTERY_LONG_STRING)
@@ -414,8 +418,9 @@ Device (BAT0)
 	})
 	Name (BSTP, 0)
 
-	// Workaround for full battery status, disabled by default
-	Name (BFWK, 0)
+	// Workaround for full battery status, disabled by default,
+	// enabled via Kconfig for older boards lacking EC compensation.
+	Name (BFWK, CONFIG(EC_GOOGLE_CHROMEEC_NEEDS_BATTERY_WORKAROUND))
 
 	// Method to enable full battery workaround
 	Method (BFWE)
@@ -504,8 +509,9 @@ Device (BAT1)
 	})
 	Name (BSTP, 0)
 
-	// Workaround for full battery status, disabled by default
-	Name (BFWK, 0)
+	// Workaround for full battery status, disabled by default,
+	// enabled via Kconfig for older boards lacking EC compensation.
+	Name (BFWK, CONFIG(EC_GOOGLE_CHROMEEC_NEEDS_BATTERY_WORKAROUND))
 
 	// Method to enable full battery workaround
 	Method (BFWE)

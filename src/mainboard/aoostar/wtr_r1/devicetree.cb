@@ -148,11 +148,8 @@ chip soc/intel/alderlake
 						"M.2/E 2230 (M2_WIFI1)" "SlotDataBusWidth1X"
 		end
 		device ref pch_espi on
-			# Needed for ITE SuperIO
-			register "gen1_dec" = "0x00fc0201"
-			register "gen2_dec" = "0x007c0a01"
-			register "gen3_dec" = "0x000c03e1"
-			register "gen4_dec" = "0x001c02e1"
+			# IT8613E EC/GPIO runtime windows
+			register "gen1_dec" = "LPC_IO(0xa00, 0x80)"
 			chip superio/ite/it8613e
 				register "TMPIN1.mode"   = "THERMAL_RESISTOR"
 				register "ec.vin_mask"   = "VIN_ALL"
@@ -202,7 +199,7 @@ chip soc/intel/alderlake
 		end
 		device ref ish on end
 		device ref hda on
-			register "pch_hda_dsp_enable" = "1"
+			register "pch_hda_dsp_enable" = "true"
 			register "pch_hda_idisp_link_tmode" = "HDA_TMODE_8T"
 			register "pch_hda_idisp_link_frequency" = "HDA_LINKFREQ_96MHZ"
 			register "pch_hda_idisp_codec_enable" = "1"
