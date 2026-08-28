@@ -26,6 +26,10 @@ config ARCH_POSTCAR_X86_32
 config ARCH_RAMSTAGE_X86_32
 	bool
 
+config ARCH_SMM_X86_32
+	bool
+	default ARCH_RAMSTAGE_X86_32 && !NO_SMM
+
 config ARCH_ALL_STAGES_X86_32
 	bool
 	default !ARCH_ALL_STAGES_X86_64
@@ -56,6 +60,10 @@ config ARCH_POSTCAR_X86_64
 config ARCH_RAMSTAGE_X86_64
 	bool
 	select SSE2
+
+config ARCH_SMM_X86_64
+	bool
+	default ARCH_RAMSTAGE_X86_64 && !NO_SMM
 
 config ARCH_ALL_STAGES_X86_64
 	bool
@@ -171,6 +179,7 @@ config POSTRAM_CBFS_CACHE_IN_BSS
 
 config RAMSTAGE_CBFS_CACHE_SIZE
 	hex
+	default 0x200000 if ASYNC_FILE_LOADING_CACHE
 	default 0x4000
 	depends on POSTRAM_CBFS_CACHE_IN_BSS
 	help
@@ -185,7 +194,7 @@ config BOOTBLOCK_DEBUG_SPINLOOP
 	bool
 	default n
 	help
-	  Add a spin (JMP .) in bootblock_crt0.S during early bootblock to wait
+	  Add a spin (JMP .) in entry32.S during early bootblock to wait
 	  for a JTAG debugger to break into the execution sequence.
 
 config HAVE_CMOS_DEFAULT
@@ -465,5 +474,37 @@ config SOC_BERT_SIZEOF_ERROR_SECTION
 	default n
 	help
 	  SoC selects this if it implements soc_bert_sizeof_error_section.
+
+config IOAPIC
+	bool
+	default y if SMP
+	default n
+
+config IOAPIC_8BIT_ID
+	bool
+	default n
+	depends on IOAPIC
+	help
+	  Select this option if the hardware support 8bit long IOAPIC IDs.
+
+config IOAPIC_USE_PRESET_ID
+	bool
+	default n
+	depends on IOAPIC
+	help
+	  Select this option if coreboot should keep IOAPIC IDs programmed
+	  by silicon vendor initialization code.
+
+config ASYNC_FILE_LOADING_CACHE
+	bool "Loads files from SPI asynchronously by prefetching SPI ROM"
+	depends on SSE
+	depends on BOOT_DEVICE_MEMORY_MAPPED
+	select COOP_MULTITASKING
+	select CBFS_PRELOAD
+	help
+	  When enabled, the platform will use the SSE 'prefetchnta' instruction to
+	  asynchronously load contents from the SPI ROM. This will improve
+	  boot time because the CPUs can be performing useful work while the
+	  SPI contents are being preloaded.
 
 endif

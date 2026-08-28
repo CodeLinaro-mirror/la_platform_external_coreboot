@@ -10,7 +10,7 @@ config SOC_AMD_GLINDA_BASE
 	select BOOT_DEVICE_SUPPORTS_WRITES if BOOT_DEVICE_SPI_FLASH
 	select DRIVERS_USB_ACPI
 	select DRIVERS_USB_PCI_XHCI
-	select FSP_COMPRESS_FSP_M_LZMA if !ASYNC_FILE_LOADING
+	select FSP_COMPRESS_FSP_M_ZSTD if !ASYNC_FILE_LOADING
 	select FSP_COMPRESS_FSP_M_LZ4 if ASYNC_FILE_LOADING
 	select FSP_COMPRESS_FSP_S_LZ4
 	select GENERIC_GPIO_LIB
@@ -23,14 +23,13 @@ config SOC_AMD_GLINDA_BASE
 	select PARALLEL_MP_AP_WORK
 	select PLATFORM_USES_FSP2_0
 	select PROVIDES_ROM_SHARING
-	select PSP_SUPPORTS_EFS2_RELATIVE_ADDR if VBOOT_STARTS_BEFORE_BOOTBLOCK
-	select PSP_VERSTAGE_CCP_DMA if VBOOT_STARTS_BEFORE_BOOTBLOCK
 	select RTC
 	select SOC_AMD_COMMON
 	select SOC_AMD_COMMON_BLOCK_ACP_GEN2		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_ACPI		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_ACPIMMIO		# TODO: Check if this is still correct
-	select SOC_AMD_COMMON_BLOCK_ACPI_ALIB		# TODO: Check if this is still correct
+	select SOC_AMD_COMMON_BLOCK_ACPI_ALIB
+	select SOC_AMD_COMMON_BLOCK_ACPI_ALIB_HAS_PCIE_HOLD
 	select SOC_AMD_COMMON_BLOCK_ACPI_CPPC		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_ACPI_CPU_POWER_STATE
 	select SOC_AMD_COMMON_BLOCK_ACPI_GPIO		# TODO: Check if this is still correct
@@ -40,6 +39,7 @@ config SOC_AMD_GLINDA_BASE
 	select SOC_AMD_COMMON_BLOCK_APOB		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_APOB_HASH		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_BANKED_GPIOS	# TODO: Check if this is still correct
+	select SOC_AMD_COMMON_BLOCK_CONFIG
 	select SOC_AMD_COMMON_BLOCK_CPUFREQ_FAM1AH
 	select SOC_AMD_COMMON_BLOCK_DATA_FABRIC
 	select SOC_AMD_COMMON_BLOCK_DATA_FABRIC_DOMAIN
@@ -58,6 +58,7 @@ config SOC_AMD_GLINDA_BASE
 	select SOC_AMD_COMMON_BLOCK_MCAX		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_NONCAR		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_PCI			# TODO: Check if this is still correct
+	select SOC_AMD_COMMON_BLOCK_PCI_DOMAIN_ROOT_PRT
 	select SOC_AMD_COMMON_BLOCK_PCI_MMCONF		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_PCIE_GPP_DRIVER	# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_PM			# TODO: Check if this is still correct
@@ -67,10 +68,14 @@ config SOC_AMD_GLINDA_BASE
 	select SOC_AMD_COMMON_BLOCK_RESET
 	select SOC_AMD_COMMON_BLOCK_SMBUS		# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_SMI			# TODO: Check if this is still correct
+	select SOC_AMD_COMMON_BLOCK_SMIHANDLER
+	select SOC_AMD_COMMON_BLOCK_SMI_PSP_SX_NOTIFY
 	select SOC_AMD_COMMON_BLOCK_SMM			# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_SMU			# TODO: Check if this is still correct
 	select SOC_AMD_COMMON_BLOCK_SMU_SX_ENTRY	# TODO: Check if this is still correct
-	select SOC_AMD_COMMON_BLOCK_SPI			# TODO: Check if this is still correct
+	select SOC_AMD_COMMON_BLOCK_SPI
+	select SOC_AMD_COMMON_BLOCK_SPI_DWORD_ACCESS
+	select SOC_AMD_COMMON_BLOCK_SPI_4DW_BURST
 	select SOC_AMD_COMMON_BLOCK_SVI3
 	select SOC_AMD_COMMON_BLOCK_TSC
 	select SOC_AMD_COMMON_BLOCK_UART		# TODO: Check if this is still correct
@@ -88,11 +93,9 @@ config SOC_AMD_GLINDA_BASE
 	select USE_FSP_NOTIFY_PHASE_POST_PCI_ENUM
 	select USE_FSP_NOTIFY_PHASE_READY_TO_BOOT
 	select USE_FSP_NOTIFY_PHASE_END_OF_FIRMWARE
-	select VBOOT_DEFINE_WIDEVINE_COUNTERS if VBOOT_STARTS_BEFORE_BOOTBLOCK
 	select X86_AMD_FIXED_MTRRS
-	select X86_INIT_NEED_1_SIPI
 	select HAVE_X86_64_SUPPORT
-	select SOC_AMD_SUPPORTS_WARM_RESET
+	select HAVE_CF9_RESET_PREPARE
 	help
 	  AMD Glinda support
 
@@ -105,6 +108,7 @@ config SOC_AMD_GLINDA
 config SOC_AMD_FAEGAN
 	bool
 	select SOC_AMD_GLINDA_BASE
+	select SOC_AMD_SUPPORTS_WARM_RESET
 	help
 	  AMD Faegan support
 
@@ -113,6 +117,34 @@ if SOC_AMD_GLINDA_BASE
 config CHIPSET_DEVICETREE
 	string
 	default "soc/amd/glinda/chipset.cb"
+
+config VGA_BIOS_FILE
+	string
+	default "3rdparty/amd_blobs/strix_krackan/KRK2E_GENERIC_vbios.sbin" if SOC_AMD_FAEGAN
+	default "3rdparty/amd_blobs/strix_krackan/StrixKrackan_Generic_VBIOS.sbin"
+
+config VGA_BIOS_ID
+	string
+	default "1002,1902" if SOC_AMD_FAEGAN
+	default "1002,150e"
+	help
+	  The default VGA BIOS PCI vendor/device ID of the GPU and VBIOS.
+
+if SOC_AMD_FAEGAN && SOC_AMD_GLINDA
+# Add both VGA BIOS when supporting multiple SoCs
+config VGA_BIOS_SECOND
+	def_bool y
+
+config VGA_BIOS_SECOND_ID
+	string
+	default "1002,150e"
+	help
+	  VGA BIOS for glinda.
+
+config VGA_BIOS_SECOND_FILE
+	string
+	default "3rdparty/amd_blobs/strix_krackan/StrixKrackan_Generic_VBIOS.sbin"
+endif
 
 config CPU_PT_ROM_MAP_GB
 	default 1024
@@ -142,27 +174,6 @@ config PSP_APOB_DRAM_SIZE
 	hex
 	default 0x40000
 
-config PSP_SHAREDMEM_BASE
-	hex
-	default 0x2041000 if VBOOT
-	default 0x0
-	help
-	  This variable defines the base address in DRAM memory where PSP copies
-	  the vboot workbuf. This is used in the linker script to have a static
-	  allocation for the buffer as well as for adding relevant entries in
-	  the BIOS directory table for the PSP.
-
-config PSP_SHAREDMEM_SIZE
-	hex
-	default 0x8000 if VBOOT
-	default 0x0
-	help
-	  Sets the maximum size for the PSP to pass the vboot workbuf and
-	  any logs or timestamps back to coreboot.  This will be copied
-	  into main memory by the PSP and will be available when the x86 is
-	  started.  The workbuf's base depends on the address of the reset
-	  vector.
-
 config PRE_X86_CBMEM_CONSOLE_SIZE
 	hex
 	default 0x1600
@@ -174,10 +185,6 @@ config PRERAM_CBMEM_CONSOLE_SIZE
 	default 0x1600
 	help
 	  Increase this value if preram cbmem console is getting truncated
-
-config CBFS_MCACHE_SIZE
-	hex
-	default 0x2000 if VBOOT_STARTS_BEFORE_BOOTBLOCK
 
 config C_ENV_BOOTBLOCK_SIZE
 	hex
@@ -199,6 +206,9 @@ config ROMSTAGE_SIZE
 	help
 	  Sets the size of DRAM allocation for romstage in linker script.
 
+config FSP_HEADER_PATH
+	default "src/vendorcode/amd/fsp/glinda"
+
 config FSP_M_ADDR
 	hex
 	default 0x20E0000
@@ -218,22 +228,6 @@ config FSP_TEMP_RAM_SIZE
 	help
 	  The amount of coreboot-allocated heap and stack usage by the FSP.
 
-config VERSTAGE_ADDR
-	hex
-	depends on VBOOT_SEPARATE_VERSTAGE
-	default 0x21A0000
-	help
-	  Sets the address in DRAM where verstage should be loaded if running
-	  as a separate stage on x86.
-
-config VERSTAGE_SIZE
-	hex
-	depends on VBOOT_SEPARATE_VERSTAGE
-	default 0x80000
-	help
-	  Sets the size of DRAM allocation for verstage in linker script if
-	  running as a separate stage on x86.
-
 config ASYNC_FILE_LOADING
 	bool "Loads files from SPI asynchronously"
 	select COOP_MULTITASKING
@@ -247,12 +241,7 @@ config ASYNC_FILE_LOADING
 
 config CBFS_CACHE_SIZE
 	hex
-	default 0x40000 if CBFS_PRELOAD
-
-config RO_REGION_ONLY
-	string
-	depends on VBOOT_SLOTS_RW_AB || VBOOT_SLOTS_RW_A
-	default "apu/amdfw"
+	default 0x200000 if CBFS_PRELOAD || CBFS_VERIFICATION
 
 config ECAM_MMCONF_BASE_ADDRESS
 	default 0xE0000000
@@ -325,9 +314,12 @@ menu "PSP Configuration Options"
 
 config AMDFW_CONFIG_FILE
 	string "AMD PSP Firmware config file"
-	default "src/soc/amd/glinda/fw.cfg"
+	default "src/soc/amd/glinda/fw_stx_krackan_lpddr5.cfg" if SOC_AMD_FAEGAN && SOC_AMD_GLINDA
+	default "src/soc/amd/glinda/fw_krackan2e_lpddr5.cfg" if SOC_AMD_FAEGAN
+	default "src/soc/amd/glinda/fw_stx_lpddr5.cfg"
 	help
 	  Specify the path/location of AMD PSP Firmware config file.
+	  By default build a LPDDR5 board.
 
 config PSP_DISABLE_POSTCODES
 	bool "Disable PSP post codes"
@@ -373,7 +365,7 @@ config PSP_WHITELIST_FILE
 
 config PSP_SOFTFUSE_BITS
 	string "PSP Soft Fuse bits to enable"
-	default "6"
+	default "36 6"
 	help
 	  Space separated list of Soft Fuse bits to enable.
 	  Bit 0:  Enable secure debug (Set by PSP_UNLOCK_SECURE_DEBUG)
@@ -385,82 +377,54 @@ config PSP_SOFTFUSE_BITS
 
 	  See #55758 (NDA) for additional bit definitions.
 
-config PSP_VERSTAGE_FILE
-	string "Specify the PSP_verstage file path"
-	depends on VBOOT_STARTS_BEFORE_BOOTBLOCK
-	default "\$(obj)/psp_verstage.bin"
-	help
-	  Add psp_verstage file to the build & PSP Directory Table
-
-config PSP_VERSTAGE_SIGNING_TOKEN
-	string "Specify the PSP_verstage Signature Token file path"
-	depends on VBOOT_STARTS_BEFORE_BOOTBLOCK
-	default ""
-	help
-	  Add psp_verstage signature token to the build & PSP Directory Table
-
 config PSPV2_MBOX_CMD_OFFSET
-	hex
 	default 0x10970
 
 endmenu
 
-config VBOOT
-	select VBOOT_VBNV_CMOS
-	select VBOOT_VBNV_CMOS_BACKUP_TO_FLASH
-
-config VBOOT_STARTS_BEFORE_BOOTBLOCK
-	def_bool n
-	depends on VBOOT
-	select ARCH_VERSTAGE_ARMV7
+menu "RAS Config Options"
+choice
+	prompt "PCIe AER Report Mechanism"
+	depends on SOC_AMD_FAEGAN
+	default AMD_PCIE_AER_OS_FIRST_HANDLING
 	help
-	  Runs verstage on the PSP.  Only available on
-	  certain ChromeOS branded parts from AMD.
+	  Choose a PCIe AER Report Mechanism.
 
-config VBOOT_HASH_BLOCK_SIZE
-	hex
-	default 0x9000
-	depends on VBOOT_STARTS_BEFORE_BOOTBLOCK
+config AMD_PCIE_AER_PFEH_FIRMWARE_FIRST_REPORTING
+	bool "PFEH-based Firmware First reporting"
+
+config AMD_PCIE_AER_OS_FIRST_HANDLING
+	bool "OS First handling"
+
+config AMD_PCIE_AER_FIRMWARE_FIRST_HANDLING
+	bool "Firmware First handling through SMI"
+endchoice
+
+choice
+	prompt "AMD NBIO Ras Control V2"
+	depends on SOC_AMD_FAEGAN
+	default AMD_NBIO_RAS_MCA_REPORTING if SOC_AMD_FAEGAN
+	default AMD_NBIO_RAS_DISABLE
 	help
-	  Because the bulk of the time in psp_verstage to hash the RO cbfs is
-	  spent in the overhead of doing svc calls, increasing the hash block
-	  size significantly cuts the verstage hashing time as seen below.
+	  Choose an AMD NBIO RAS control option.
 
-	  4k takes 180ms
-	  16k takes 44ms
-	  32k takes 33.7ms
-	  36k takes 32.5ms
-	  There's actually still room for an even bigger stack, but we've
-	  reached a point of diminishing returns.
+config AMD_NBIO_RAS_DISABLE
+	bool "Disable NBIO Ras Control"
 
-config CMOS_RECOVERY_BYTE
-	hex
-	default 0x51
-	depends on VBOOT_STARTS_BEFORE_BOOTBLOCK
+config AMD_NBIO_RAS_MCA_REPORTING
+	bool "MCA reporting"
+
+config AMD_NBIO_RAS_LEGACY_MODE
+	bool "Legacy Mode"
+endchoice
+
+config AMD_PCIE_ECRC_ENABLEMENT
+	bool "PCIe ECRC Enablement"
+	depends on SOC_AMD_FAEGAN
+	default y if SOC_AMD_FAEGAN
+	default n
 	help
-	  If the workbuf is not passed from the PSP to coreboot, set the
-	  recovery flag and reboot.  The PSP will read this byte, mark the
-	  recovery request in VBNV, and reset the system into recovery mode.
-
-	  This is the byte before the default first byte used by VBNV
-	  (0x26 + 0x0E - 1)
-
-if VBOOT_SLOTS_RW_AB && VBOOT_STARTS_BEFORE_BOOTBLOCK
-
-config RWA_REGION_ONLY
-	string
-	default "apu/amdfw_a"
-	help
-	  Add a space-delimited list of filenames that should only be in the
-	  RW-A section.
-
-config RWB_REGION_ONLY
-	string
-	default "apu/amdfw_b"
-	help
-	  Add a space-delimited list of filenames that should only be in the
-	  RW-B section.
-
-endif # VBOOT_SLOTS_RW_AB && VBOOT_STARTS_BEFORE_BOOTBLOCK
+	  Enable/Disable PCIe ECRC support.
+endmenu
 
 endif # SOC_AMD_GLINDA_BASE

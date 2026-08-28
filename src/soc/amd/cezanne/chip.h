@@ -14,7 +14,7 @@
 
 #if CONFIG(SOC_AMD_CEZANNE)
 #include <vendorcode/amd/fsp/cezanne/FspUsb.h>
-#elif CONFIG(SOC_AMD_RENOIR)
+#elif CONFIG(SOC_AMD_RENOIR) || CONFIG(SOC_AMD_V2000A)
 #include <vendorcode/amd/fsp/renoir/FspUsb.h>
 #endif
 
@@ -117,5 +117,7 @@ struct soc_amd_cezanne_config {
 	/* If using an external 48MHz OSC for codec, will disable internal X48M_OSC */
 	bool acp_i2s_use_external_48mhz_osc;
 };
+
+typedef struct soc_amd_cezanne_config soc_amd_config_t;
 
 #endif /* CEZANNE_CHIP_H */

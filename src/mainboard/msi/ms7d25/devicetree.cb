@@ -6,7 +6,7 @@ chip soc/intel/alderlake
 	# Sagv Configuration
 	register "sagv" = "SaGv_Enabled"
 	register "RMT" = "0"
-	register "enable_c6dram" = "1"
+	register "enable_c6dram" = "true"
 
 	register "pmc_gpe0_dw0" = "GPP_J"
 	register "pmc_gpe0_dw1" = "GPP_VPGIO"
@@ -41,11 +41,8 @@ chip soc/intel/alderlake
 	register "usb3_ports[8]" = "USB3_PORT_DEFAULT(OC0)" # JUSB3
 	register "usb3_ports[9]" = "USB3_PORT_EMPTY"
 
-	# LPC generic I/O ranges
-	register "gen1_dec" = "0x00fc0201"
-	register "gen2_dec" = "0x003c0a01"
-	register "gen3_dec" = "0x000c03f1"
-	register "gen4_dec" = "0x000c0081"
+	# NCT6687D EC at 0xa20
+	register "gen1_dec" = "LPC_IO(0xa00, 0x40)"
 
 	register "sata_salp_support" = "1"
 
@@ -406,7 +403,7 @@ chip soc/intel/alderlake
 		device ref hda on
 			subsystemid 0x1462 0x9d25
 			register "pch_hda_audio_link_hda_enable" = "1"
-			register "pch_hda_dsp_enable" = "0"
+			register "pch_hda_dsp_enable" = "false"
 			register "pch_hda_idisp_link_tmode" = "HDA_TMODE_8T"
 			register "pch_hda_idisp_link_frequency" = "HDA_LINKFREQ_96MHZ"
 			register "pch_hda_idisp_codec_enable" = "true"

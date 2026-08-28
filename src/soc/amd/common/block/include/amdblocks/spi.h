@@ -70,6 +70,17 @@ enum spi100_speed {
 #define SPI100_HOST_PREF_CONFIG		0x2c
 #define   SPI_RD4DW_EN_HOST		BIT(15)
 
+#define SPI_ROM2_OVERRIDE		0x30
+#define   SPI_ROM2_ADDR_BIT24_VAL	BIT(0)
+#define   SPI_ROM2_ADDR_BIT25_VAL	BIT(1)
+#define   SPI_ROM2_ADDR_BIT24_MASK	BIT(2)
+#define   SPI_ROM2_ADDR_BIT25_MASK	BIT(3)
+/* Below bit is only mentioned in PPRs in section
+ * "Programming for ROM Protection register".
+ * The register definition marks this bit as reserved.
+ */
+#define   SPI_FORCE_ROM3_MAP_TO_BANK3	BIT(4)
+
 #define SPI_STATUS			0x4c
 #define   SPI_DONE_BYTE_COUNT_SHIFT	0
 #define   SPI_DONE_BYTE_COUNT_MASK	0xff
@@ -77,6 +88,9 @@ enum spi100_speed {
 #define   SPI_FIFO_WR_PTR_MASK		0x7f
 #define   SPI_FIFO_RD_PTR_SHIFT		16
 #define   SPI_FIFO_RD_PTR_MASK		0x7f
+
+#define SPI_ROM_ADDR32_CTRL0		0x50
+#define   SPI_ROM_ADDR32		BIT(0)
 
 #define SPI_ROM_PAGE			0x5c
 #define   SPI_ROM_PAGE_SEL		(BIT(0) | BIT(1))
@@ -86,8 +100,14 @@ enum spi100_speed {
 #define SPI_FIFO_DEPTH			(SPI_FIFO_LAST_BYTE - SPI_FIFO + 1)
 
 #define SPI_MISC_CNTRL			0xfc
-/* AMD has re-purposed this unused SPI controller register bit as a semaphore to synchronize
-   access to the SPI controller between SMM and non-SMM software/OS driver. */
+/* Hardware SPI mutex bits used by SOC_AMD_COMMON_BLOCK_SPI_SEMAPHORE
+   Bits 9 and 10 are read-only from BIOS; bit 5 is the BIOS ownership bit. */
+#define   SPI_MUTEX_PSP_OWNS		BIT(10)	/* RO: PSP owns SPI mutex */
+#define   SPI_MUTEX_HFP_OWNS		BIT(9)	/* RO: Host-FP owns SPI mutex */
+#define   SPI_MUTEX_HBIOS_OWNS		BIT(5)  /* RW: Host-BIOS SPI mutex */
+/* AMD has re-purposed this unused SPI controller register bit as a semaphore
+   to synchronize access to the SPI controller between SMM and non-SMM software/OS driver.
+   Used by SOC_AMD_COMMON_BLOCK_PSP_SMI */
 #define   SPI_SEMAPHORE_DRIVER_LOCKED	BIT(4)
 #define   SPI_SEMAPHORE_BIOS_LOCKED	BIT(3)
 
@@ -130,12 +150,22 @@ uintptr_t spi_get_bar(void);
 uint8_t spi_read8(uint8_t reg);
 uint16_t spi_read16(uint8_t reg);
 uint32_t spi_read32(uint8_t reg);
+void spi_read_block(uint8_t reg, uint8_t *dest, size_t len);
+
 void spi_write8(uint8_t reg, uint8_t val);
 void spi_write16(uint8_t reg, uint16_t val);
 void spi_write32(uint8_t reg, uint32_t val);
+void spi_write_block(uint8_t reg, const uint8_t *src, size_t len);
 
 /* Returns the active SPI ROM remapping */
 uint8_t fch_spi_rom_remapping(void);
+uint32_t fch_spi_get_rom2_page(uint32_t rom2_base);
+uint64_t fch_spi_get_rom3_page(uint64_t rom3_base);
+bool fch_spi_rom3_maps_to_bank3(void);
+bool fch_spi_rom_32bit(void);
+
+/* Configures 4DW burst mode */
+void fch_spi_configure_4dw_burst(void);
 
 void fch_spi_config_modes(void);
 void fch_spi_backup_registers(void);

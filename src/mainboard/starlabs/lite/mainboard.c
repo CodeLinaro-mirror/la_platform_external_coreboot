@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 #include <device/device.h>
-#include <soc/ramstage.h>
+#include <ec/starlabs/merlin/ec.h>
 #include <variants.h>
 
 static void init_mainboard(void *chip_info)
@@ -11,10 +11,14 @@ static void init_mainboard(void *chip_info)
 
 	pads = variant_gpio_table(&num);
 	gpio_configure_pads(pads, num);
+}
 
-	devtree_update();
+static void enable_mainboard(struct device *dev)
+{
+	dev->ops->acpi_fill_ssdt = merlin_fill_ssdt;
 }
 
 struct chip_operations mainboard_ops = {
+	.enable_dev = enable_mainboard,
 	.init = init_mainboard,
 };

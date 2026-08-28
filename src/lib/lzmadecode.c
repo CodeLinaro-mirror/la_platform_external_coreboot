@@ -218,7 +218,7 @@ int LzmaDecode(CLzmaDecoderState *vs,
 	int lc = vs->Properties.lc;
 
 
-	int state = 0;
+	size_t state = 0;
 	UInt32 rep0 = 1, rep1 = 1, rep2 = 1, rep3 = 1;
 	int len = 0;
 	const Byte *Buffer;
@@ -259,34 +259,30 @@ int LzmaDecode(CLzmaDecoderState *vs,
 				+ (previousByte >> (8 - lc))));
 
 			if (state >= kNumLitStates) {
-				int matchByte;
+				size_t matchByte;
+				size_t offs = 0x100;
 				matchByte = outStream[nowPos - rep0];
-				do {
-					int bit;
-					CProb *probLit;
-					matchByte <<= 1;
-					bit = (matchByte & 0x100);
-					probLit = prob + 0x100 + bit + symbol;
-					RC_GET_BIT2(probLit, symbol,
-						if (bit != 0)
-							break,
-						if (bit == 0)
-							break)
-				} while (symbol < 0x100);
-			}
-			while (symbol < 0x100) {
-				CProb *probLit = prob + symbol;
-				RC_GET_BIT(probLit, symbol)
+				while (symbol < 0x100) {
+					const size_t bit = offs;
+					matchByte = matchByte + matchByte;
+					offs &= matchByte;
+					CProb *probLit = prob + offs + bit + symbol;
+					RC_GET_BIT2(probLit, symbol, offs ^= bit, ;)
+				};
+			} else {
+				while (symbol < 0x100) {
+					RC_GET_BIT(prob + symbol, symbol)
+				}
 			}
 			previousByte = (Byte)symbol;
 
 			outStream[nowPos++] = previousByte;
-			if (state < 4)
-				state = 0;
-			else if (state < 10)
-				state -= 3;
-			else
-				state -= 6;
+
+			/* Lookup table is slightly faster than two conditional branches */
+			static const size_t state_lut[kNumStates + 1] = {
+				0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 4, 5, 6
+			};
+			state = state_lut[state];
 		} else {
 			UpdateBit1(prob);
 			prob = p + IsRep + state;
@@ -402,11 +398,10 @@ int LzmaDecode(CLzmaDecoderState *vs,
 						do {
 							RC_NORMALIZE
 							Range >>= 1;
-							rep0 <<= 1;
-							if (Code >= Range) {
-								Code -= Range;
-								rep0 |= 1;
-							}
+							Code -= Range;
+							UInt32 t = (0 - ((UInt32)Code >> 31));
+							rep0 = (rep0 << 1) + (t + 1);
+							Code += Range & t;
 						} while (--numDirectBits != 0);
 						prob = p + Align;
 						rep0 <<= kNumAlignBits;
@@ -436,12 +431,17 @@ int LzmaDecode(CLzmaDecoderState *vs,
 			if (rep0 > nowPos)
 				return LZMA_RESULT_DATA_ERROR;
 
+			if (nowPos + len > outSize)
+				len = outSize - nowPos;
 
+			Byte *dst = &outStream[nowPos];
+			const Byte *src = dst - rep0;
+			const Byte *const end = dst + len;
 			do {
-				previousByte = outStream[nowPos - rep0];
-				len--;
-				outStream[nowPos++] = previousByte;
-			} while (len != 0 && nowPos < outSize);
+				*(dst++) = *(src++);
+			} while (dst != end);
+			nowPos += len;
+			previousByte = outStream[nowPos - 1];
 		}
 	}
 	RC_NORMALIZE;

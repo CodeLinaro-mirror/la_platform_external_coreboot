@@ -1,13 +1,47 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
 #include <variants.h>
+#include <common/nvme_seq.h>
+
+#if ENV_RAMSTAGE
+/* clang-format off */
+static const struct pad_config nvme_pads[] = {
+	PAD_CFG_GPO(GPP_D16, 1, PLTRST),				/* Enable */
+	PAD_CFG_NF(GPP_D8, NONE, DEEP, NF1),				/* Clock Request 3 */
+	PAD_CFG_GPO(GPP_A11, 0, PLTRST),				/* Reset asserted */
+};
+
+static const struct pad_config post_nvme_pads[] = {
+	PAD_CFG_GPO(GPP_A11, 1, PLTRST),				/* Reset deasserted */
+};
+/* clang-format on */
+
+const struct pad_config *variant_nvme_power_sequence_pads(size_t *num)
+{
+	*num = ARRAY_SIZE(nvme_pads);
+	return nvme_pads;
+}
+
+const struct pad_config *variant_nvme_power_sequence_post_pads(size_t *num)
+{
+	*num = ARRAY_SIZE(post_nvme_pads);
+	return post_nvme_pads;
+}
+#endif
 
 /* Early pad configuration in bootblock */
+/* clang-format off */
 const struct pad_config early_gpio_table[] = {
 	/* Debug Connector */
 	PAD_CFG_NF(GPP_C20, NONE, DEEP, NF1),				/* RXD */
 	PAD_CFG_NF(GPP_C21, NONE, DEEP, NF1),				/* TXD */
+
+	/* SSD */
+	PAD_CFG_GPI(GPP_D8, NONE, DEEP),				/* Clock Request 3 */
+	PAD_CFG_GPO(GPP_A11, 0, PLTRST),				/* Reset asserted */
+	PAD_CFG_GPO(GPP_D16, 0, PLTRST),				/* Enable (PWREN off) */
 };
+/* clang-format on */
 
 const struct pad_config *variant_early_gpio_table(size_t *num)
 {
@@ -16,6 +50,7 @@ const struct pad_config *variant_early_gpio_table(size_t *num)
 }
 
 /* Pad configuration in ramstage. */
+/* clang-format off */
 const struct pad_config gpio_table[] = {
 	/* General Purpose I/O Deep */
 	PAD_CFG_NF(GPD0, NONE, DEEP, NF1),				/* Battery Low */
@@ -40,9 +75,9 @@ const struct pad_config gpio_table[] = {
 	PAD_CFG_GPI_APIC(GPP_C8, NONE, DEEP, LEVEL, INVERT),		/* Interrupt */
 
 	/* SSD */
-	PAD_CFG_NF(GPP_D8, NONE, DEEP, NF1),				/* Clock Request 3 */
-	PAD_CFG_GPO(GPP_A11, 1, PLTRST),				/* Reset */
-	PAD_CFG_GPO(GPP_D16, 1, PLTRST),				/* Enable */
+	PAD_NC(GPP_D8, NONE),						/* Clock Request 3 */
+	PAD_CFG_GPO(GPP_A11, 0, PLTRST),				/* Reset asserted */
+	PAD_CFG_GPO(GPP_D16, 0, PLTRST),				/* Enable (PWREN off) */
 
 	/* SATA */
 	PAD_CFG_NF(GPP_A12, UP_20K, DEEP, NF1),				/* PEDET */
@@ -60,14 +95,14 @@ const struct pad_config gpio_table[] = {
 	PAD_CFG_NF(GPP_A18, NONE, DEEP, NF1),				/* HDMI Hot Plug */
 	PAD_CFG_NF(GPP_H16, NONE, DEEP, NF1),				/* HDMI Clock */
 	PAD_CFG_NF(GPP_H17, NONE, DEEP, NF1),				/* HDMI Data */
-	PAD_CFG_NF(GPP_B11, NONE, DEEP, NF1),				/* PMC Interrupt */
-	PAD_CFG_NF(GPP_C6, NONE, PWROK, NF1),				/* SML Clock */
-	PAD_CFG_NF(GPP_C7, NONE, PWROK, NF1),				/* SML Data */
 
 	/* Webcam */
 	PAD_CFG_TERM_GPO(GPP_D19, 1, UP_20K, DEEP),			/* Power */
 
-	/* Retimer */
+	/* Type-C/Thunderbolt */
+	PAD_CFG_NF(GPP_B11, NONE, DEEP, NF1),				/* PD Interrupt */
+	PAD_CFG_NF(GPP_C6, NONE, DEEP, NF1),				/* PD I2C Clock */
+	PAD_CFG_NF(GPP_C7, NONE, DEEP, NF1),				/* PD I2C Data */
 	PAD_CFG_NF(GPP_E18, NONE, DEEP, NF2),				/* TBT0 TXD */
 	PAD_CFG_NF(GPP_E19, NONE, DEEP, NF2),				/* TBT0 RXD */
 	PAD_CFG_GPO(GPP_A23, 0, DEEP),					/* Force Power */
@@ -109,6 +144,7 @@ const struct pad_config gpio_table[] = {
 	PAD_CFG_GPO(GPP_B23, 0, DEEP),					/* CPUNSSC		[ 19.2MHz  / 38.4MHz  ] */
 	PAD_CFG_GPO(GPP_F10, 0, DEEP),					/* XTAL Mode		[ Attached / Single   ] */
 
+	/* Unused pads */
 	PAD_NC(GPD2, NONE),
 	PAD_NC(GPD6, NONE),
 	PAD_NC(GPD9, NONE),
@@ -250,6 +286,7 @@ const struct pad_config gpio_table[] = {
 	PAD_NC(GPP_U4, NONE),
 	PAD_NC(GPP_U5, NONE),
 };
+/* clang-format on */
 
 const struct pad_config *variant_gpio_table(size_t *num)
 {

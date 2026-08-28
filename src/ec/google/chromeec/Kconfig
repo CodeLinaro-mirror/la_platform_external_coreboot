@@ -17,6 +17,14 @@ config EC_GOOGLE_CHROMEEC_ACPI_MEMMAP
 	  not defined, the memmap data is instead accessed on 900h-9ffh via
 	  the LPC bus.
 
+config EC_GOOGLE_CHROMEEC_ACPI_HID
+	string
+	default "GOOG0004"
+	help
+	  Allow customizing the ACPI HID name to allow the OSPM to match on
+	  different CrosEC implementations (e.g. Framework Computer's
+	  FRMWC004).
+
 config EC_GOOGLE_CHROMEEC_ACPI_USB_PORT_POWER
 	def_bool n
 	help
@@ -116,6 +124,15 @@ config EC_GOOGLE_CHROMEEC_PD
 	def_bool n
 	help
 	  Indicates that Google's Chrome USB PD chip is present.
+
+config EC_GOOGLE_CHROMEEC_POLL_DP_MUX
+	bool
+	depends on EC_GOOGLE_CHROMEEC
+	help
+	  On platforms without EC_FEATURE_TYPEC_REQUIRE_AP_MODE_ENTRY, wait for
+	  USB_PD_MUX_DP_ENABLED / HPD by polling with a timeout instead of a
+	  single mux check. Needed when the PD SVID can appear before the mux
+	  reports DP mode. Leave disabled to avoid boot-time delays.
 
 config EC_GOOGLE_CHROMEEC_SPI
 	def_bool n
@@ -220,6 +237,17 @@ config EC_GOOGLE_CHROMEEC_READ_BATTERY_LONG_STRING
 
 	  If unsure, say N.
 
+config EC_GOOGLE_CHROMEEC_NEEDS_BATTERY_WORKAROUND
+	bool
+	help
+	  Enable the ACPI "full battery" workaround (BFWK) for remaining capacity.
+	  When enabled, remaining charge near full is reported as full capacity to
+	  hide 93-100% charge-discharge cycles and to handle batteries that don't report
+	  full capacity timely.
+	  Select this for older boards whose EC firmware lacks battery_compensate_params
+	  logic.
+	  If unsure, say N.
+
 config EC_GOOGLE_CHROMEEC_LPC_GENERIC_MEMORY_RANGE
 	def_bool n
 	help
@@ -249,6 +277,20 @@ config EC_GOOGLE_CHROMEEC_BATTERY_SOC_DYNAMIC
 	  Selecting this option forces the use of ec_cmd_battery_get_dynamic(),
 	  which retrieves cached telemetry from the EC rather than triggering
 	  a synchronous bus transaction to the battery.
+
+config EC_GOOGLE_CHROMEEC_LED_CONTROL
+	bool
+	help
+	  Enable manual AP control over ChromeEC LEDs/lightbars to ensure
+	  visual continuity with AP-side boot animations.
+
+config EC_CHROMEEC_USE_VENDOR_TABLET_CONTROLS
+	bool "Include vendor tablet mode controls (VBTN/VGBI) in ACPI"
+	default y if !CHROMEOS && (SYSTEM_TYPE_CONVERTIBLE || SYSTEM_TYPE_DETACHABLE)
+	help
+	  Include ACPI devices for tablet mode / convertible controls (Intel VBTN,
+	  AMD VGBI). Default is enabled for non-ChromeOS builds when the board
+	  reports SMBIOS enclosure type convertible or detachable.
 
 endif # EC_GOOGLE_CHROMEEC
 

@@ -7,6 +7,7 @@
 #include <arch/romstage.h>
 #include <device/mmio.h>
 #include <assert.h>
+#include <cpu/x86/smm.h>
 #include <device/pci.h>
 #include <device/pci_ids.h>
 #include <device/pci_ops.h>
@@ -38,7 +39,14 @@ void *fast_spi_get_bar(void)
 	 * Bits 31-12 are the base address as per EDS for SPI,
 	 * Don't care about 0-11 bit
 	 */
-	return (void *)(bar & ~PCI_BASE_ADDRESS_MEM_ATTR_MASK);
+	bar &= ~PCI_BASE_ADDRESS_MEM_ATTR_MASK;
+
+	if (ENV_SMM && smm_points_to_smram((void *)bar, 4 * KiB)) {
+		printk(BIOS_EMERG, "FAST_SPI: BAR0 0x%" PRIxPTR " overlaps SMRAM!\n", bar);
+		die("SMM BAR exploitation attempt detected.");
+	}
+
+	return (void *)bar;
 }
 
 /*
@@ -562,6 +570,7 @@ static struct device_operations fast_spi_dev_ops = {
 };
 
 static const unsigned short pci_device_ids[] = {
+	PCI_DID_INTEL_NVL_HWSEQ_SPI,
 	PCI_DID_INTEL_LNL_HWSEQ_SPI,
 	PCI_DID_INTEL_ADP_M_N_HWSEQ_SPI,
 	PCI_DID_INTEL_ADP_P_HWSEQ_SPI,
@@ -572,7 +581,6 @@ static const unsigned short pci_device_ids[] = {
 	PCI_DID_INTEL_CMP_H_HWSEQ_SPI,
 	PCI_DID_INTEL_CNL_HWSEQ_SPI,
 	PCI_DID_INTEL_CNP_H_HWSEQ_SPI,
-	PCI_DID_INTEL_ICP_HWSEQ_SPI,
 	PCI_DID_INTEL_JSP_HWSEQ_SPI,
 	PCI_DID_INTEL_LWB_SPI,
 	PCI_DID_INTEL_LWB_SPI_SUPER,

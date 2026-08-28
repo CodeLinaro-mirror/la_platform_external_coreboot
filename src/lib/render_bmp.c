@@ -7,8 +7,11 @@
 #include <console/console.h>
 #include <stdlib.h>
 #include <string.h>
+#include <symbols.h>
 
 #include "render_bmp.h"
+
+#define MAX_SPLASH_TEXT_WIDTH 32
 
 static bool is_bmp_image_valid(struct bmp_image_header *header)
 {
@@ -300,7 +303,7 @@ static void *fill_blt_buffer(struct bmp_image_header *header,
 	struct bmp_color_map *color_map;
 	size_t image_index;
 
-	gop_blt_ptr = malloc(sizeof(blt_buffer_size));
+	gop_blt_ptr = malloc(blt_buffer_size);
 	if (!gop_blt_ptr)
 		die("%s: out of memory. Consider increasing the `CONFIG_HEAP_SIZE`\n",
 			 __func__);
@@ -487,7 +490,7 @@ void convert_bmp_to_blt(uintptr_t logo, size_t logo_size,
  * Returning `struct logo_coordinates` that contains the calculated x and y coordinates
  * for rendering the logo.
  */
-static struct logo_coordinates calculate_logo_coordinates(
+struct logo_coordinates calculate_logo_coordinates(
 	uint32_t horizontal_resolution, uint32_t vertical_resolution,
 	uint32_t logo_width, uint32_t logo_height,
 	enum fw_splash_horizontal_alignment halignment,
@@ -576,7 +579,8 @@ static void get_logo_layout(
 	if (!config || !logo_halignment || !logo_valignment || !logo_bottom_margin)
 		return;
 
-	if (logo_type == BOOTSPLASH_LOW_BATTERY || logo_type == BOOTSPLASH_CENTER) {
+	if (logo_type == BOOTSPLASH_LOW_BATTERY || logo_type == BOOTSPLASH_CENTER ||
+			logo_type == BOOTSPLASH_OFF_MODE_CHARGING) {
 		*logo_halignment = config->halignment;
 		*logo_valignment = config->valignment;
 		/* Override logo alignment if the default screen orientation is not normal */
@@ -699,6 +703,34 @@ void render_logo_to_framebuffer(struct logo_config *config)
 		config->bytes_per_scanline = fb->bytes_per_line;
 	}
 
+	/* Ensure bytes_per_scanline is sufficient for the horizontal resolution */
+	const uint64_t min_scanline_bytes = (uint64_t)config->horizontal_resolution *
+				 sizeof(struct blt_pixel);
+
+	if (min_scanline_bytes > config->bytes_per_scanline) {
+		printk(BIOS_ERR, "CBFS Logo: Invalid stride %u for resolution %ux%u\n",
+		       config->bytes_per_scanline,
+		       config->horizontal_resolution,
+		       config->vertical_resolution);
+		return;
+	}
+
+	/*
+	 * Note: Intel SoC platforms validate their framebuffer geometry earlier
+	 * in cb_logo.c. For non-Intel architectures (e.g., ARM/ARM64) using
+	 * memlayout, we validate the footprint against the linker region size.
+	 */
+#if CONFIG(ARCH_ARM) || CONFIG(ARCH_ARM64)
+	const uint64_t required_fb_size = (uint64_t)config->vertical_resolution *
+					 config->bytes_per_scanline;
+
+	if (REGION_SIZE(framebuffer) > 0 && required_fb_size > REGION_SIZE(framebuffer)) {
+		printk(BIOS_ERR,
+			"CBFS Logo: Geometry footprint (%llu B) exceeds framebuffer region size (%zu B)\n",
+			   required_fb_size, REGION_SIZE(framebuffer));
+		return;
+	}
+#endif
 	/*
 	 * If the device is in low-battery mode and the low-battery splash screen is being
 	 * displayed, prevent further operation and bail out early.
@@ -706,6 +738,31 @@ void render_logo_to_framebuffer(struct logo_config *config)
 	if (platform_is_low_battery_shutdown_needed()) {
 		if (load_and_render_logo_to_framebuffer(BOOTSPLASH_LOW_BATTERY, config) != 0) {
 			printk(BIOS_ERR, "%s: Failed to render low-battery logo.\n", __func__);
+		}
+
+		/* Display Text message at the footer of splash screen if supported */
+		if (CONFIG(FRAMEBUFFER_SPLASH_TEXT)) {
+			char msg[MAX_SPLASH_TEXT_WIDTH];
+			if (platform_get_splash_text(BOOTSPLASH_LOW_BATTERY, msg, MAX_SPLASH_TEXT_WIDTH))
+				render_text_to_framebuffer(config, msg, BOOTSPLASH_TEXT_FOOTER);
+		}
+		return;
+	}
+
+	/*
+	 * If the device has booted due to cable power insertion aka off-mode then display
+	 * off-mode charging user notification and bail out early.
+	 */
+	if (platform_is_off_mode_charging_active()) {
+		if (load_and_render_logo_to_framebuffer(BOOTSPLASH_OFF_MODE_CHARGING, config) != 0)
+			printk(BIOS_ERR, "%s: Failed to render off-mode charging logo.\n", __func__);
+
+		/* Display Text message at the footer of splash screen if supported */
+		if (CONFIG(FRAMEBUFFER_SPLASH_TEXT)) {
+			char msg[MAX_SPLASH_TEXT_WIDTH];
+			if (platform_get_splash_text(BOOTSPLASH_OFF_MODE_CHARGING, msg,
+					 MAX_SPLASH_TEXT_WIDTH))
+				render_text_to_framebuffer(config, msg, BOOTSPLASH_TEXT_FOOTER);
 		}
 		return;
 	}

@@ -10,15 +10,13 @@
 #include <amdblocks/uart.h>
 #include <soc/i2c.h>
 #include <soc/southbridge.h>
-#include <soc/uart.h>
 
 #include "chip.h"
 
 
 static void lpc_configure_decodes(void)
 {
-	if (CONFIG(POST_IO) && (CONFIG_POST_IO_PORT == 0x80))
-		lpc_enable_port80();
+	lpc_enable_port80();
 }
 
 /* Before console init */

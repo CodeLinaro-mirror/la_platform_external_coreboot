@@ -24,6 +24,10 @@ fw_config
 		option TOUCHSCREEN_GSPI		2
 		option TOUCHSCREEN_THC_SPI	3
 		option TOUCHSCREEN_THC_I2C	4
+		# NOTE: conversion cables are required to connect with Google touch screen
+		option TOUCHSCREEN_LPSS_I2C_ELAN_REX	5
+		option TOUCHSCREEN_THC_SPI_ELAN_REX	6
+		option TOUCHSCREEN_THC_I2C_ELAN_REX	7
 	end
 	field TOUCHPAD 11 12
 		option TOUCHPAD_NONE		0
@@ -32,8 +36,8 @@ fw_config
 	end
 	field SD 13 14
 		option SD_NONE			0
-		option SD_GENSYS		1
-		option SD_BAYHUB		2
+		option SD_GENSYS		1	# use pin B17 as PRSNT2#
+		option SD_BAYHUB		2	# use pin B17 as ClkReq#
 	end
 	field STORAGE 15 16
 		option STORAGE_UNKNOWN		0
@@ -128,8 +132,8 @@ chip soc/intel/pantherlake
 	#| I2C5              | Touchpad                  |
 	#+-------------------+---------------------------+
 	register "common_soc_config" = "{
-		/* Render OEM footer logo 100px above from the edge */
-		.logo_bottom_margin = 100,
+		/* Render OEM footer logo 200px above from the edge */
+		.logo_bottom_margin = 200,
 		.chipset_lockdown = CHIPSET_LOCKDOWN_COREBOOT,
 		.i2c[1] = {
 			.speed = I2C_SPEED_FAST,
@@ -326,6 +330,8 @@ chip soc/intel/pantherlake
 			register "thc_wake_on_touch[0]" = "true"
 			probe TOUCHSCREEN TOUCHSCREEN_THC_SPI
 			probe TOUCHSCREEN TOUCHSCREEN_THC_I2C
+			probe TOUCHSCREEN TOUCHSCREEN_THC_SPI_ELAN_REX
+			probe TOUCHSCREEN TOUCHSCREEN_THC_I2C_ELAN_REX
 			# THC0 is function 0; hence it needs to be enabled when THC1 is to be enabled.
 			probe TOUCHPAD TOUCHPAD_THC_I2C
 			chip drivers/intel/touch
@@ -343,6 +349,23 @@ chip soc/intel/pantherlake
 				register "add_acpi_dma_property" = "true"
 				device generic 0 alias touch_0_i2c_elan on
 					probe TOUCHSCREEN TOUCHSCREEN_THC_I2C
+				end
+			end
+			chip drivers/intel/touch
+				register "name" = "INTEL_THC0_NAME"
+				register "mode" = "THC_HID_I2C_MODE"
+				register "enable_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_HIGH(GPP_F08)"
+				register "enable_delay_ms" = "2"
+				register "enable_off_delay_ms" = "2"
+				register "wake_on_touch" = "true"
+				# NOTE: Use GpioInt() in _CRS and does not use GPE.
+				register "wake_gpio" = "ACPI_GPIO_IRQ_LEVEL_LOW_WAKE(GPP_VGPIO3_THC0)"
+				register "active_ltr" = "1"
+				register "idle_ltr" = "0"
+				register "connected_device" = "TH_SENSOR_ELAN_REX"
+				register "add_acpi_dma_property" = "true"
+				device generic 0 alias touch_0_i2c_google on
+					probe TOUCHSCREEN TOUCHSCREEN_THC_I2C_ELAN_REX
 				end
 			end
 			chip drivers/intel/touch
@@ -365,6 +388,28 @@ chip soc/intel/pantherlake
 				register "add_acpi_dma_property" = "true"
 				device generic 0 alias touch_0_spi_elan on
 					probe TOUCHSCREEN TOUCHSCREEN_THC_SPI
+				end
+			end
+			chip drivers/intel/touch
+				register "name" = "INTEL_THC0_NAME"
+				register "mode" = "THC_HID_SPI_MODE"
+				register "enable_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_HIGH(GPP_F08)"
+				register "enable_delay_ms" = "2"
+				register "enable_off_delay_ms" = "2"
+				register "reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_E16)"
+				register "reset_delay_ms" = "10"
+				register "reset_off_delay_ms" = "2"
+				register "wake_on_touch" = "true"
+				# NOTE: Use GpioInt() in _CRS and does not use GPE.
+				register "wake_gpio" = "ACPI_GPIO_IRQ_LEVEL_LOW_WAKE(GPP_VGPIO3_THC0)"
+				register "active_ltr" = "1"
+				register "idle_ltr" = "0"
+				register "connected_device" = "TH_SENSOR_ELAN_REX"
+				register "soc_hidspi.write_mode" = "HIDSPI_WRITE_MODE_SINGLE"
+				register "soc_hidspi.reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_E16)"
+				register "add_acpi_dma_property" = "true"
+				device generic 0 alias touch_0_spi_google on
+					probe TOUCHSCREEN TOUCHSCREEN_THC_SPI_ELAN_REX
 				end
 			end
 		end
@@ -557,6 +602,10 @@ chip soc/intel/pantherlake
 			register "pcie_rp[PCIE_RP(3)]" = "{
 				.clk_src = 2,
 				.clk_req = 2,
+				/*
+				 * NOTE: The clock usage flag is changed to
+				 * PCIE_RP_CLK_REQ_UNUSED in variant.c when PRSNT#2 is used.
+				 */
 				.flags = PCIE_RP_CLK_REQ_DETECT | PCIE_RP_LTR | PCIE_RP_AER,
 			}"
 			chip soc/intel/common/block/pcie/rtd3
@@ -587,7 +636,7 @@ chip soc/intel/pantherlake
 			chip drivers/wifi/generic
 				register "add_acpi_dma_property" = "true"
 				register "wake" = "GPE0_DW0_12" # GPP_A12
-				use usb2_port7 as bluetooth_companion
+				use usb2_port8 as bluetooth_companion
 				device pci 00.0 on
 					probe WIFI WIFI_PCIE_6
 					probe WIFI WIFI_PCIE_7
@@ -902,6 +951,24 @@ chip soc/intel/pantherlake
 					probe TOUCHSCREEN TOUCHSCREEN_LPSS_I2C
 				end
 			end
+			chip drivers/i2c/hid
+				register "generic.hid" = ""ELAN9006""
+				register "generic.desc" = ""ELAN Touchscreen""
+				register "generic.irq" = "ACPI_IRQ_LEVEL_LOW(GPP_E18_IRQ)"
+				# NOTE: pmc_gpe0_dw2 is GPP_E in baseboard devicetree.cb.
+				register "generic.wake" = "GPE0_DW2_18"
+				register "generic.probed" = "1"
+				register "generic.reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_E16)"
+				register "generic.reset_delay_ms" = "20"
+				register "generic.reset_off_delay_ms" = "2"
+				register "generic.enable_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_HIGH(GPP_F08)"
+				register "generic.enable_delay_ms" = "1"
+				register "generic.has_power_resource" = "1"
+				register "hid_desc_reg_offset" = "0x01"
+				device i2c 10 on
+					probe TOUCHSCREEN TOUCHSCREEN_LPSS_I2C_ELAN_REX
+				end
+			end
 		end # I2C4
 		device ref i2c5 on
 			chip drivers/i2c/hid
@@ -937,7 +1004,6 @@ chip soc/intel/pantherlake
 			end # FPMCU
 		end
 
-		device ref smbus on end
 		device ref hda on
 			probe AUDIO AUDIO_MAX98373_ALC5682_SNDW
 			probe AUDIO AUDIO_ALC722_SNDW

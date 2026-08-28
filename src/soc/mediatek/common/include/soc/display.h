@@ -7,6 +7,7 @@
 #include <edid.h>
 #include <mipi/panel.h>
 #include <stdbool.h>
+#include <thread.h>
 
 enum disp_path_sel {
 	DISP_PATH_NONE = 0,
@@ -21,6 +22,7 @@ struct panel_description {
 	const char *name;
 	void (*configure_backlight)(bool enable);
 	void (*power_on)(void);
+	void (*reset)(void);
 	int (*get_edid)(struct edid *edid);
 	int (*post_power_on)(const struct edid *edid);
 	enum lb_fb_orientation orientation;
@@ -31,7 +33,8 @@ struct panel_description {
 
 struct panel_description *get_active_panel(void);
 void mtk_display_disable_secure_mode(void);
-int mtk_display_init(void);
+int mtk_display_init(struct thread_mutex *ready_mutex);
+int mtk_mipi_panel_poweroff(void);
 
 void mtk_ddp_init(void);
 u32 mtk_get_vrefresh(const struct edid *edid);
@@ -39,5 +42,7 @@ void mtk_ddp_mode_set(const struct edid *edid, enum disp_path_sel path,
 		      struct dsc_config *dsc_config);
 void mtk_ddp_ovlsys_start(uintptr_t fb_addr, const struct edid *edid,
 			  enum disp_path_sel path);
+
+const struct panel_serializable_data *mtk_get_mipi_panel_data(void);
 
 #endif

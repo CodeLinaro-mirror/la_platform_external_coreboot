@@ -22,7 +22,7 @@ chip soc/intel/cannonlake
 
 # FSP Memory (soc/intel/cannonlake/romstage/fsp_params.c)
 	register "SaGv" = "SaGv_Enabled"
-	register "enable_c6dram" = "1"
+	register "enable_c6dram" = "true"
 
 # FSP Silicon (soc/intel/cannonlake/fsp_params.c)
 	# Serial I/O
@@ -70,9 +70,9 @@ chip soc/intel/cannonlake
 		end
 		device ref uart2	on	end
 		device ref lpc_espi	on
-			register "gen1_dec" = "0x00040069"
-			register "gen2_dec" = "0x00fc0e01"
-			register "gen3_dec" = "0x00fc0f01"
+			register "gen1_dec" = "LPC_IO(0x68, 0x8)"
+			register "gen2_dec" = "LPC_IO(0xe00, 0x100)"
+			register "gen3_dec" = "LPC_IO(0xf00, 0x100)"
 			chip drivers/pc80/tpm
 				device pnp 0c31.0 on end
 			end

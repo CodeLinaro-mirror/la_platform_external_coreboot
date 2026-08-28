@@ -40,7 +40,8 @@ chip northbridge/intel/sandybridge
 					register "config3" = "0xc4"
 					register "event5_enable" = "0x3c"
 					register "evente_enable" = "0x1d"
-					device pnp ff.2 on end
+					register "has_keyboard_backlight" = "1"
+					device ref lenovo_ec on end
 				end
 			end
 		end

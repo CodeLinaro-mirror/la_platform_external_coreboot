@@ -35,6 +35,7 @@
 #define OEM_ID			"COREv4"    /* Must be exactly 6 bytes long! */
 #define ACPI_DSDT_REV_1		0x01        /* DSDT revision: ACPI v1 */
 #define ACPI_DSDT_REV_2		0x02        /* DSDT revision: ACPI v2.0 and greater */
+#define COREBOOT_OEM_REVISION	0x20110725  /* Default ACPI OEM revision (date stamp) */
 
 #if !defined(__ASSEMBLER__) && !defined(__ACPI__)
 #include <commonlib/helpers.h>
@@ -76,6 +77,7 @@ enum coreboot_acpi_ids {
 
 enum acpi_tables {
 	/* Alphabetic list of Tables defined by ACPI and used by coreboot */
+	BDAT,	/* BIOS Data ACPI Table */
 	BERT,   /* Boot Error Record Table */
 	CEDT,   /* CXL Early Discovery Table */
 	DBG2,   /* Debug Port Table 2 */
@@ -794,6 +796,9 @@ typedef struct acpi_madt_irqoverride {
 	u16 flags;			/* MPS INTI flags */
 } __packed acpi_madt_irqoverride_t;
 
+int acpi_create_madt_irqoverride(acpi_madt_irqoverride_t *irqoverride, u8 bus, u8 source,
+				 u32 gsirq, u16 flags);
+
 /* MADT: Processor Local x2APIC Structure */
 typedef struct acpi_madt_lx2apic {
 	u8 type;			/* Type (9) */
@@ -1107,6 +1112,12 @@ typedef struct acpi_ecdt {
 	u8 gpe_bit;				/* GPE bit */
 	u8 ec_id[];				/* EC ID  */
 } __packed acpi_ecdt_t;
+
+/* BDAT (BIOS Data ACPI Table) */
+typedef struct acpi_bdat {
+	acpi_header_t header;
+	acpi_addr_t bdat_gas;
+} __packed acpi_bdat_t;
 
 typedef struct acpi_cstate {
 	u8  ctype;
@@ -1549,6 +1560,19 @@ u8 acpi_checksum(u8 *table, u32 length);
 
 void acpi_add_table(acpi_rsdp_t *rsdp, void *table);
 
+/**
+ * @brief Check if writing to ACPI table exceeds the allocated buffer limit.
+ *
+ * This function checks if writing 'size' bytes at 'current' address would
+ * exceed the ACPI table buffer limit. The buffer limit is retrieved from
+ * CBMEM and cached for subsequent calls.
+ *
+ * @param current The current write pointer address.
+ * @param size The size of the data to be written.
+ * @return true if write is within limit, false otherwise.
+ */
+bool check_acpi_tables_write_limit(unsigned long current, size_t size);
+
 /* Create CXL Early Discovery Table */
 void acpi_create_cedt(acpi_cedt_t *cedt,
 	unsigned long (*acpi_fill_cedt_func)(unsigned long current));
@@ -1626,6 +1650,9 @@ void acpi_create_crat(struct acpi_crat_header *crat,
 unsigned long acpi_write_hpet(const struct device *device, unsigned long start,
 			      acpi_rsdp_t *rsdp);
 
+void acpi_write_tpm2(acpi_tpm2_t *tpm2, const void *lasa, const u32 tpm2_log_len,
+		     const u64 control_area, const u32 start_method);
+
 /* cpu/intel/speedstep/acpi.c */
 void generate_cpu_entries(const struct device *device);
 
@@ -1670,6 +1697,9 @@ unsigned long acpi_create_dmar_ds_msi_hpet(unsigned long current,
 						u8 bus, u8 dev, u8 fn);
 
 unsigned long acpi_create_lpi_desc_ncst(acpi_lpi_desc_ncst_t *lpi_desc, uint16_t uid);
+
+/* chipsets that select ACPI_BDAT must implement this function */
+enum cb_err acpi_soc_get_bdat_region(void **region);
 
 void acpi_soc_fill_gtdt(acpi_gtdt_t *gtdt);
 unsigned long acpi_soc_gtdt_add_timers(uint32_t *count, unsigned long current);

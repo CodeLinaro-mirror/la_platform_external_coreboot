@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 
-#include <cbfs.h>
 #include <commonlib/bsd/clamp.h>
 #include <console/console.h>
 #include <device/dram/ddr3.h>
+#include <device/pci_ops.h>
 #include <device/smbus_host.h>
 #include <northbridge/intel/haswell/chip.h>
 #include <northbridge/intel/haswell/haswell.h>
@@ -14,34 +14,6 @@
 
 #include "raminit_native.h"
 
-static const uint8_t *get_spd_data_from_cbfs(struct spd_info *spdi)
-{
-	if (!CONFIG(HAVE_SPD_IN_CBFS))
-		return NULL;
-
-	printk(RAM_DEBUG, "SPD index %u\n", spdi->spd_index);
-
-	size_t spd_file_len;
-	uint8_t *spd_file = cbfs_map("spd.bin", &spd_file_len);
-
-	if (!spd_file) {
-		printk(BIOS_ERR, "SPD data not found in CBFS\n");
-		return NULL;
-	}
-
-	if (spd_file_len < ((spdi->spd_index + 1) * SPD_SIZE_MAX_DDR3)) {
-		printk(BIOS_ERR, "SPD index override to 0 - old hardware?\n");
-		spdi->spd_index = 0;
-	}
-
-	if (spd_file_len < SPD_SIZE_MAX_DDR3) {
-		printk(BIOS_ERR, "Invalid SPD data in CBFS\n");
-		return NULL;
-	}
-
-	return spd_file + (spdi->spd_index * SPD_SIZE_MAX_DDR3);
-}
-
 static void get_spd_for_dimm(struct raminit_dimm_info *const dimm, const uint8_t *cbfs_spd)
 {
 	if (dimm->spd_addr == SPD_MEMORY_DOWN) {
@@ -49,11 +21,10 @@ static void get_spd_for_dimm(struct raminit_dimm_info *const dimm, const uint8_t
 			memcpy(dimm->raw_spd, cbfs_spd, SPD_SIZE_MAX_DDR3);
 			dimm->valid = true;
 			printk(RAM_DEBUG, "memory-down\n");
-			return;
 		} else {
 			printk(RAM_DEBUG, "memory-down but no CBFS SPD data, ignoring\n");
-			return;
 		}
+		return;
 	}
 	printk(RAM_DEBUG, "slotted ");
 	const uint8_t spd_mem_type = smbus_read_byte(dimm->spd_addr, SPD_MEMORY_TYPE);
@@ -75,7 +46,7 @@ static void get_spd_data(struct sysinfo *ctrl)
 	const struct northbridge_intel_haswell_config *cfg = config_of_soc();
 	struct spd_info spdi = {0};
 	get_spd_info(&spdi, cfg);
-	const uint8_t *cbfs_spd = get_spd_data_from_cbfs(&spdi);
+	const uint8_t *cbfs_spd = get_spd_from_cbfs(&spdi);
 	for (uint8_t channel = 0; channel < NUM_CHANNELS; channel++) {
 		for (uint8_t slot = 0; slot < NUM_SLOTS; slot++) {
 			struct raminit_dimm_info *const dimm = &ctrl->dimms[channel][slot];
@@ -105,6 +76,10 @@ static void decode_spd(struct raminit_dimm_info *const dimm)
 
 static enum raminit_status find_common_spd_parameters(struct sysinfo *ctrl)
 {
+	const union pci_capid0_a_reg capid0_a = {
+		.raw = pci_read_config32(HOST_BRIDGE, CAPID0_A)
+	};
+
 	ctrl->cas_supported = 0xffff;
 	ctrl->flags.raw = 0xffffffff;
 
@@ -183,18 +158,37 @@ static enum raminit_status find_common_spd_parameters(struct sysinfo *ctrl)
 		printk(BIOS_ERR, "Could not resolve common CAS latency\n");
 		return RAMINIT_STATUS_UNSUPPORTED_MEMORY;
 	}
-	/** TODO: Properly handle ECC support and ECC forced **/
-	if (yes_ecc && not_ecc) {
-		/** TODO: Test if the ECC DIMMs can be operated as non-ECC DIMMs **/
-		printk(BIOS_ERR, "Both ECC and non-ECC DIMMs present, this is unsupported\n");
+
+	/* At least one DIMM exists */
+	assert(yes_ecc || not_ecc);
+
+	/* FDEE overrides ECCDIS */
+	const bool ecc_force = capid0_a.FDEE;
+	const bool ecc_avail = !capid0_a.ECCDIS || ecc_force;
+
+	printk(BIOS_INFO, "According to CAPID0, ECC capability is %s\n",
+	       ecc_force ? "forced" : (ecc_avail ? "available" : "disabled"));
+
+	if (ecc_force && not_ecc) {
+		printk(BIOS_ERR, "ECC forced by CAPID, but non-ECC DIMMs present\n");
 		return RAMINIT_STATUS_UNSUPPORTED_MEMORY;
 	}
-	if (yes_ecc)
-		ctrl->lanes = NUM_LANES;
-	else
-		ctrl->lanes = NUM_LANES_NO_ECC;
 
-	ctrl->is_ecc = yes_ecc;
+	if (yes_ecc && not_ecc) {
+		/* ECC UDIMMs can be operated as non-ECC, ignoring the ECC lane */
+		printk(BIOS_WARNING, "Both ECC and non-ECC DIMMs present, ECC unusable\n");
+	}
+	if (!ecc_avail && yes_ecc) {
+		/* We can still continue with ECC disabled */
+		printk(BIOS_WARNING, "ECC disabled by CAPID, but ECC DIMMs present\n");
+	}
+
+	const bool all_ecc_dimms = yes_ecc && !not_ecc;
+	ctrl->is_ecc = ecc_avail && all_ecc_dimms;
+
+	printk(BIOS_INFO, "ECC is %sabled\n", ctrl->is_ecc ? "en" : "dis");
+
+	ctrl->lanes = ctrl->is_ecc ? NUM_LANES : NUM_LANES_NO_ECC;
 
 	/** TODO: Complete LPDDR support **/
 	ctrl->lpddr = false;
@@ -272,12 +266,17 @@ enum raminit_status convert_timings(struct sysinfo *ctrl)
 	if (ctrl->tAA - ctrl->tCWL > 4)
 		ctrl->tCWL = ctrl->tAA - 4;
 
-	/* If tCMD is invalid, use a guesstimate default */
+	const union pci_capid0_a_reg capid0_a = {
+		.raw = pci_read_config32(HOST_BRIDGE, CAPID0_A)
+	};
+	const uint32_t min_tCMD = capid0_a.D1NM ? 2 : 1;
+
+	/* tCMD is only available in XMP profiles */
 	if (!ctrl->tCMD) {
-		ctrl->tCMD = MAX(ctrl->dpc[0], ctrl->dpc[1]);
-		printk(RAM_DEBUG, "tCMD was zero, picking a guesstimate value\n");
+		const uint8_t dpc = MAX(ctrl->dpc[0], ctrl->dpc[1]);
+		ctrl->tCMD = get_tCMD(ctrl->mem_clock_mhz, dpc);
 	}
-	ctrl->tCMD = clamp_u32(1, ctrl->tCMD, 3);
+	ctrl->tCMD = clamp_u32(min_tCMD, ctrl->tCMD, 3);
 
 	/*
 	 * Print final timings.

@@ -224,6 +224,8 @@ static inline uint32_t inl(unsigned port)
 #define PCI_DEVICE_ID_INTEL_WM590		0x4389
 #define PCI_DEVICE_ID_INTEL_QM580		0x438a
 #define PCI_DEVICE_ID_INTEL_HM570		0x438b
+#define PCI_DEVICE_ID_INTEL_Q470		0x0687
+#define PCI_DEVICE_ID_INTEL_HM470		0x068d
 #define PCI_DEVICE_ID_INTEL_C252		0x438c
 #define PCI_DEVICE_ID_INTEL_C256		0x438d
 #define PCI_DEVICE_ID_INTEL_W580		0x438f
@@ -257,6 +259,75 @@ static inline uint32_t inl(unsigned port)
 #define PCI_DEVICE_ID_INTEL_MTL_5		0x7e05
 #define PCI_DEVICE_ID_INTEL_MTL_6		0x7e06
 #define PCI_DEVICE_ID_INTEL_MTL_7		0x7e07
+
+#define PCI_DEVICE_ID_INTEL_ARL_1		0x7702
+
+/* Panther Lake-H eSPI/LPC (PCH) device IDs span 0xe400..0xe41f */
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_0	0xe400
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_1	0xe401
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_2	0xe402
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_3	0xe403
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_4	0xe404
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_5	0xe405
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_6	0xe406
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_7	0xe407
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_8	0xe408
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_9	0xe409
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_10	0xe40a
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_11	0xe40b
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_12	0xe40c
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_13	0xe40d
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_14	0xe40e
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_15	0xe40f
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_16	0xe410
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_17	0xe411
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_18	0xe412
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_19	0xe413
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_20	0xe414
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_21	0xe415
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_22	0xe416
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_23	0xe417
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_24	0xe418
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_25	0xe419
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_26	0xe41a
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_27	0xe41b
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_28	0xe41c
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_29	0xe41d
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_30	0xe41e
+#define PCI_DEVICE_ID_INTEL_PTL_H_ESPI_31	0xe41f
+/* Panther Lake-U/-H eSPI/LPC (PCH) device IDs span 0xe300..0xe31f */
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_0	0xe300
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_1	0xe301
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_2	0xe302
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_3	0xe303
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_4	0xe304
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_5	0xe305
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_6	0xe306
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_7	0xe307
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_8	0xe308
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_9	0xe309
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_10	0xe30a
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_11	0xe30b
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_12	0xe30c
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_13	0xe30d
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_14	0xe30e
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_15	0xe30f
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_16	0xe310
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_17	0xe311
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_18	0xe312
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_19	0xe313
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_20	0xe314
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_21	0xe315
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_22	0xe316
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_23	0xe317
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_24	0xe318
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_25	0xe319
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_26	0xe31a
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_27	0xe31b
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_28	0xe31c
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_29	0xe31d
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_30	0xe31e
+#define PCI_DEVICE_ID_INTEL_PTL_U_H_ESPI_31	0xe31f
 
 #define PCI_DEVICE_ID_INTEL_82810		0x7120
 #define PCI_DEVICE_ID_INTEL_82810_DC	0x7122
@@ -305,6 +376,9 @@ static inline uint32_t inl(unsigned port)
 #define PCI_DEVICE_ID_INTEL_HM97		0x8cc3
 #define PCI_DEVICE_ID_INTEL_Z97			0x8cc4
 #define PCI_DEVICE_ID_INTEL_H97			0x8cc6
+#define PCI_DEVICE_ID_INTEL_WELLSBURG_SUPER		0x8d40
+#define PCI_DEVICE_ID_INTEL_WELLSBURG_C612		0x8d44
+#define PCI_DEVICE_ID_INTEL_WELLSBURG_X99		0x8d47
 
 #define PCI_DEVICE_ID_INTEL_82X58		0x3405
 #define PCI_DEVICE_ID_INTEL_SCH_POULSBO	0x8100
@@ -320,6 +394,9 @@ static inline uint32_t inl(unsigned port)
 #define PCI_DEVICE_ID_INTEL_ADL_M		0x5187
 #define PCI_DEVICE_ID_INTEL_RPL_P		0x519d
 #define PCI_DEVICE_ID_INTEL_ADL_N		0x5481
+
+#define PCI_DEVICE_ID_INTEL_MTL_P		0x7e27
+#define PCI_DEVICE_ID_INTEL_ARL_H		0x7727
 
 #define PCI_DEVICE_ID_INTEL_EHL			0x4b00
 #define PCI_DEVICE_ID_INTEL_JSL			0x4d87
@@ -394,6 +471,14 @@ static inline uint32_t inl(unsigned port)
 #define PCI_DEVICE_ID_INTEL_CORE_CML_U1		0x9b51 /* Cometlake U (Mobile) */
 #define PCI_DEVICE_ID_INTEL_CORE_CML_U2		0x9b61 /* Cometlake U (Mobile) */
 #define PCI_DEVICE_ID_INTEL_CORE_CML_U3		0x9b71 /* Cometlake U (Mobile) */
+#define PCI_DEVICE_ID_INTEL_CORE_CML_H_8_2	0x9b44 /* Cometlake H 8+2 (Mobile) */
+#define PCI_DEVICE_ID_INTEL_CORE_CML_H_6_2	0x9b54 /* Cometlake H 6+2 (Mobile) */
+#define PCI_DEVICE_ID_INTEL_CORE_CML_H_4_2	0x9b64 /* Cometlake H 4+2 (Mobile) */
+#define PCI_DEVICE_ID_INTEL_CORE_CML_S_10	0x9b33 /* Cometlake S 10 (Desktop) */
+#define PCI_DEVICE_ID_INTEL_CORE_CML_S_8	0x9b43 /* Cometlake S 8 (Desktop) */
+#define PCI_DEVICE_ID_INTEL_CORE_CML_S_6	0x9b53 /* Cometlake S 6 (Desktop) */
+#define PCI_DEVICE_ID_INTEL_CORE_CML_S_4	0x9b63 /* Cometlake S 4 (Desktop) */
+#define PCI_DEVICE_ID_INTEL_CORE_CML_S_2	0x9b73 /* Cometlake S 2 (Desktop) */
 #define PCI_DEVICE_ID_INTEL_CORE_TGL_ID_U_2	0x9a04 /* Tigerlake UP3 2 Cores */
 #define PCI_DEVICE_ID_INTEL_CORE_TGL_ID_U_4	0x9a14 /* Tigerlake UP3 4 Cores */
 #define PCI_DEVICE_ID_INTEL_CORE_TGL_ID_Y_2	0x9a02 /* Tigerlake UP4 2 Cores */
@@ -420,10 +505,50 @@ static inline uint32_t inl(unsigned port)
 #define PCI_DEVICE_ID_INTEL_CORE_MTL_ID_M	0x7D00 /* Meteorlake M */
 #define PCI_DEVICE_ID_INTEL_CORE_MTL_ID_P_1	0x7D01 /* Meteorlake P */
 #define PCI_DEVICE_ID_INTEL_CORE_MTL_ID_P_2	0x7D02 /* Meteorlake P */
+#define PCI_DEVICE_ID_INTEL_CORE_ARL_ID_H_1	0x7D06 /* Arrowlake H */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_U_1	0xb000 /* Panther Lake U */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_U_2	0xb003 /* Panther Lake U */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_U_3	0xb01a /* Panther Lake U */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_H_1	0xb001 /* Panther Lake H */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_H_2	0xb002 /* Panther Lake H */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_H_3	0xb004 /* Panther Lake H */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_H_4	0xb00a /* Panther Lake H */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_H_5	0xb00b /* Panther Lake H */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_H_6	0xb00c /* Panther Lake H */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_H_7	0xb005 /* Panther Lake H */
+#define PCI_DEVICE_ID_INTEL_CORE_PTL_ID_H_8	0xb009 /* Panther Lake H */
 #define PCI_DEVICE_ID_INTEL_CORE_MTL_ID_P_3	0x7d14 /* Meteorlake P */
 #define PCI_DEVICE_ID_INTEL_CORE_MTL_ID_P_4	0x7d15 /* Meteorlake P */
 #define PCI_DEVICE_ID_INTEL_CORE_MTL_ID_P_5	0x7d16 /* Meteorlake P */
-#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_H_8_6	0xa706 /* Raptorlake H 8+6 */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_8_16	0xa700 /* Raptorlake S/S Refresh 8P+16E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_8_8	0xa703 /* Raptorlake S 8P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_6_8	0xa704 /* Raptorlake S/S Refresh 6P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_6_4	0xa705 /* Raptorlake S/S Refresh 6P+4E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_6_8_2	0x4640 /* Raptorlake S/S Refresh 6P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_6_4_2	0x4648 /* Raptorlake S/S Refresh 6P+4E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_4_0	0x4630 /* Raptorlake S/S Refresh 4P+0E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_8_12	0xa740 /* Raptorlake S Refresh 8P+12E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_S_2_0	0x4610 /* Raptorlake S Refresh 2P+0E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_HX_8_16	0xa702 /* Raptorlake HX/HX Refresh 8P+16E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_HX_8_12	0xa729 /* Raptorlake HX/HX Refresh 8P+12E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_HX_8_8	0xa728 /* Raptorlake HX/HX Refresh 8P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_HX_6_8	0xa72a /* Raptorlake HX/HX Refresh 6P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_HX_6_4	0xa719 /* Raptorlake HX/HX Refresh 6P+4E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_HX_8_8_2	0x4637 /* Raptorlake HX 8P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_HX_6_8_2	0x463b /* Raptorlake HX 6P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_HX_6_4_2	0x4647 /* Raptorlake HX 6P+4E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_H_6_8	0xa706 /* Raptorlake H/H Refresh/P 6P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_H_4_8	0xa707 /* Raptorlake H/H Refresh/P 4P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_H_6_4	0xa715 /* Raptorlake H/H Refresh 6P+4E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_H_4_4	0xa716 /* Raptorlake H/H Refresh 4P+4E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_PX_6_8	0xa709 /* Raptorlake PX 6P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_PX_4_8	0xa70a /* Raptorlake PX 4P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_U_2_8	0xa708 /* Raptorlake U/U Refresh 2P+8E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_U_2_4	0xa71b /* Raptorlake U/U Refresh 2P+4E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_U_1_4	0xa71c /* Raptorlake U 1P+4E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_E_8_0	0xa711 /* Raptorlake E/E Refresh 8P + 0E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_E_6_0	0xa712 /* Raptorlake E/E Refresh 6P + 0E */
+#define PCI_DEVICE_ID_INTEL_CORE_RPL_ID_E_4_0	0xa713 /* Raptorlake E/E Refresh E 4P + 0E */
 
 /* Intel GPUs */
 #define PCI_DEVICE_ID_INTEL_G35_EXPRESS		0x2982
@@ -500,6 +625,14 @@ static inline uint32_t inl(unsigned port)
 #define PCI_DEVICE_ID_INTEL_TGL_GT1_2		0x9A68
 #define PCI_DEVICE_ID_INTEL_TGL_GT2_ULT_1	0x9A78
 #define PCI_DEVICE_ID_INTEL_TGL_GT2_ULT_2	0x9A70
+#define PCI_DEVICE_ID_INTEL_CML_GT1_S_1		0x9BA5
+#define PCI_DEVICE_ID_INTEL_CML_GT1_S_2		0x9BA8
+#define PCI_DEVICE_ID_INTEL_CML_GT2_S_G0	0x9BC8
+#define PCI_DEVICE_ID_INTEL_CML_GT2_S_P0	0x9BC5
+#define PCI_DEVICE_ID_INTEL_CML_GT1_H_1		0x9BA4
+#define PCI_DEVICE_ID_INTEL_CML_GT1_H_2		0x9BA2
+#define PCI_DEVICE_ID_INTEL_CML_GT2_H_R0	0x9BC2
+#define PCI_DEVICE_ID_INTEL_CML_GT2_H_R1	0x9BC4
 /* Elkhart Lake */
 #define PCI_DEVICE_ID_INTEL_EHL_GT1_1		0x4541
 #define PCI_DEVICE_ID_INTEL_EHL_GT1_2		0x4551
@@ -521,7 +654,16 @@ static inline uint32_t inl(unsigned port)
 #define PCI_DEVICE_ID_INTEL_MTL_P_GT2_2		0x7d50
 #define PCI_DEVICE_ID_INTEL_MTL_P_GT2_3		0x7d55
 #define PCI_DEVICE_ID_INTEL_MTL_P_GT2_4		0x7d60
+#define PCI_DEVICE_ID_INTEL_ARL_H_GT2_1		0x7d51
 #define PCI_DEVICE_ID_INTEL_RPL_H_IRIS_XE	0xa7a0
+#define PCI_DEVICE_ID_INTEL_PTL_U_GT2_1		0xb090
+#define PCI_DEVICE_ID_INTEL_PTL_H_GT2_1		0xb080
+#define PCI_DEVICE_ID_INTEL_PTL_H_GT2_2		0xb0a0
+#define PCI_DEVICE_ID_INTEL_PTL_H_GT2_3		0xb0b0
+#define PCI_DEVICE_ID_INTEL_PTL_H_GT2_4		0xb08f
+#define PCI_DEVICE_ID_INTEL_PTL_H_GT2_5		0xb081
+#define PCI_DEVICE_ID_INTEL_PTL_H_GT2_6		0xb082
+#define PCI_DEVICE_ID_INTEL_PTL_H_GT2_7		0xb083
 
 #if !defined(__DARWIN__) && !defined(__FreeBSD__)
 typedef struct { uint32_t hi, lo; } msr_t;
@@ -555,7 +697,8 @@ void print_iobp(struct pci_dev *sb, volatile uint8_t *rcba);
 int print_gpios(struct pci_dev *sb, int show_all, int show_diffs);
 const struct gpio_community *const *get_gpio_communities(struct pci_dev *const sb,
 						size_t* community_count,
-						size_t* pad_stepping);
+						size_t* pad_stepping,
+						size_t* pad_mode_mask);
 void print_gpio_groups(struct pci_dev *sb);
 int print_epbar(struct pci_dev *nb);
 int print_dmibar(struct pci_dev *nb);

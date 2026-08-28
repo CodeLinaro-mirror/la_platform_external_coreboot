@@ -762,6 +762,27 @@ bool fdt_is_valid(const void *blob)
 	if (version > FDT_SUPPORTED_VERSION)
 		printk(BIOS_NOTICE, "FDT version %u too new, should add support!\n",
 		       version);
+
+	/* Verify that the FDT blob is internally consistent */
+	uint32_t totalsize = be32toh(header->totalsize);
+	uint32_t structure_offset = be32toh(header->structure_offset);
+	uint32_t structure_size = be32toh(header->structure_size);
+	uint32_t strings_offset = be32toh(header->strings_offset);
+	uint32_t strings_size = be32toh(header->strings_size);
+
+	if (totalsize < sizeof(struct fdt_header)) {
+		printk(BIOS_ERR, "FDT totalsize %u smaller than header!\n", totalsize);
+		return false;
+	}
+	if (structure_offset > totalsize || structure_size > totalsize - structure_offset) {
+		printk(BIOS_ERR, "FDT structure block lies outside of the blob!\n");
+		return false;
+	}
+	if (strings_offset > totalsize || strings_size > totalsize - strings_offset) {
+		printk(BIOS_ERR, "FDT strings block lies outside of the blob!\n");
+		return false;
+	}
+
 	return true;
 }
 
@@ -801,7 +822,24 @@ struct device_tree *fdt_unflatten(const void *blob)
 	return tree;
 }
 
+struct device_tree *dt_create_empty(void)
+{
+	static const struct fdt_header empty_header = {
+		.magic = htobe32(FDT_HEADER_MAGIC),
+		.version = htobe32(FDT_SUPPORTED_VERSION),
+		.last_comp_version = htobe32(16),
+		.reserve_map_offset = htobe32(sizeof(struct fdt_header)),
+	};
 
+	struct device_tree *tree = xzalloc(sizeof(*tree));
+	tree->header = &empty_header;
+	tree->header_size = sizeof(empty_header);
+
+	tree->root = alloc_node();
+	tree->root->name = "";
+
+	return tree;
+}
 
 /*
  * Functions to find the size of the device tree if it was flattened.
@@ -1636,7 +1674,7 @@ int dt_set_bin_prop_by_path(struct device_tree *tree, const char *path,
 		return 1;
 	}
 
-	dt_add_bin_prop(dt_node, prop_name, data, data_size);
+	dt_add_bin_prop(dt_node, strdup(prop_name), data, data_size);
 	free(path_copy);
 
 	return 0;
@@ -2001,7 +2039,10 @@ static void dt_copy_subtree(struct device_tree_node *dst,
 
 		if (!dst_node) {
 			dst_node = alloc_node();
-			*dst_node = *src_node;
+			dst_node->name = src_node->name;
+			dst_node->phandle = src_node->phandle;
+			list_move(&dst_node->properties, &src_node->properties);
+			list_move(&dst_node->children, &src_node->children);
 			list_insert_after(&dst_node->list_node, &dst->children);
 		} else {
 			dt_copy_subtree(dst_node, src_node, upd);

@@ -1,7 +1,5 @@
 chip soc/intel/elkhartlake
 
-	device cpu_cluster 0 on end
-
 	# GPE configuration
 	# Note that GPE events called out in ASL code rely on this
 	# route. i.e. If this route changes then the affected GPE
@@ -78,13 +76,7 @@ chip soc/intel/elkhartlake
 	# Determine PCIe root port speed
 	register "PcieRpPcieSpeed[6]" = "2"
 
-	# Storage (SATA/SDCARD/EMMC) related UPDs
-	register "SataSalpSupport" = "0"
-	register "SataPortsEnable[1]" = "1"
-	register "SataPortsDevSlp[1]" = "0"
-	register "SataPortsSSD[1]" = "1"
-	register "SataSpeed" = "SATA_GEN2"
-
+	# Storage (SDCARD/EMMC) related UPDs
 	register "ScsEmmcHs400Enabled" = "0"
 	register "ScsEmmcDdr50Enabled" = "1"
 	register "SdCardPowerEnableActiveHigh" = "1"
@@ -133,6 +125,9 @@ chip soc/intel/elkhartlake
 		.vcc_low_high_us = 50,
 	}"
 
+	# Set IccMax for IA (CPU) domain in 1/4 A units
+	register "IccMax" = "60"
+
 	# Disable L1 prefetcher for real-time demands
 	register "L1_prefetcher_disable" = "true"
 
@@ -141,7 +136,7 @@ chip soc/intel/elkhartlake
 
 	device domain 0 on
 		device pci 00.0 on	end # Host Bridge
-		device pci 02.0 on	end # Integrated Graphics Device
+		device pci 02.0 off	end # Integrated Graphics Device
 
 		device pci 10.0 on	    # I2C6
 			# Add dummy I2C device to limit BUS speed to 100 kHz in OS
@@ -165,8 +160,6 @@ chip soc/intel/elkhartlake
 
 		device pci 16.0 hidden	end # Management Engine Interface 1
 
-		device pci 17.0 on      end # SATA
-
 		device pci 19.0 on	    # I2C4
 			# Add dummy I2C device to limit BUS speed to 100 kHz in OS
 			chip drivers/i2c/generic
@@ -186,46 +179,8 @@ chip soc/intel/elkhartlake
 		device pci 1c.4 on	end # RP5 (pcie1 multi VC)
 		device pci 1c.6 on	end # RP7 (pcie3 multi VC)
 
-		device pci 1d.0 off	end # Intel PSE IPC (local host to PSE)
-		device pci 1d.1 on	    # Intel PSE Time-Sensitive Networking GbE 0
-			# Enable external Marvell PHY 88E1512
-			chip drivers/net/phy/m88e1512
-				register "configure_leds" = "true"
-				# LED[0]: On - 1000 Mbps Link, Off - Else
-				register "led_0_ctrl" = "7"
-				# LED[1]: On - 100 Mbps Link, Off - Else
-				register "led_1_ctrl" = "7"
-				# LED[2]: Blink - Activity, Off - No Activity
-				register "led_2_ctrl" = "4"
-				# INTn is not routed to LED[2] pin
-				register "enable_int" = "false"
-				register "downshift_cnt" = "2"
-				device mdio 0 on    # PHY address
-					ops m88e1512_ops
-				end
-			end
-		end
-
 		device pci 1e.0 on	end # UART0
 		device pci 1e.1 on	end # UART1
-		device pci 1e.4 on	    # PCH Time-Sensitive Networking GbE
-			# Enable external Marvell PHY 88E1512
-			chip drivers/net/phy/m88e1512
-				register "configure_leds" = "true"
-				# LED[0]: On - 1000 Mbps Link, Off - Else
-				register "led_0_ctrl" = "7"
-				# LED[1]: On - 100 Mbps Link, Off - Else
-				register "led_1_ctrl" = "7"
-				# LED[2]: Blink - Activity, Off - No Activity
-				register "led_2_ctrl" = "4"
-				# INTn is not routed to LED[2] pin
-				register "enable_int" = "false"
-				register "downshift_cnt" = "2"
-				device mdio 1 on    # PHY address
-					ops m88e1512_ops
-				end
-			end
-		end
 
 		device pci 1f.0 on	    # eSPI Interface
 			chip drivers/pc80/tpm

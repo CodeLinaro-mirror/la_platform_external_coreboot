@@ -71,20 +71,10 @@ static bool rtc_eosc_check_clock(const struct rtc_clk_freq *result)
 		return false;
 }
 
-u16 rtc_get_frequency_meter(u16 val, u16 measure_src, u16 window_size)
+u16 rtc_measure_frequency_meter(u16 measure_src, u16 window_size)
 {
-	u16 osc32con;
 	u16 rdata;
 	u16 fqmtr_data;
-
-	if (val != 0) {
-		rtc_read(RTC_BBPU, &rdata);
-		rtc_write(RTC_BBPU, rdata | RTC_BBPU_KEY | RTC_BBPU_RELOAD);
-		rtc_write_trigger();
-		rtc_read(RTC_OSC32CON, &rdata);
-		osc32con = rdata & 0xFFE0;
-		rtc_xosc_write(osc32con | (val & RTC_XOSCCALI_MASK));
-	}
 
 	/* RG_BANK_FQMTR_RST = 1 reset FQMTR */
 	config_interface(RG_BANK_FQMTR_RST, 1, RG_BANK_FQMTR_RST_MASK,
@@ -135,13 +125,11 @@ u16 rtc_get_frequency_meter(u16 val, u16 measure_src, u16 window_size)
 			 RG_FQMTR_DCXO26M_MASK, RG_FQMTR_DCXO26M_SHIFT);
 
 	config_interface(RG_FQMTR_TCKSEL, 0,
-			 RG_FQMTR_DCXO26M_MASK, RG_FQMTR_DCXO26M_SHIFT);
+			 RG_FQMTR_TCKSEL_MASK, RG_FQMTR_TCKSEL_SHIFT);
 	udelay(100);
 
 	/* Disable FQMTR */
 	config_interface(RG_FQMTR_EN, 0, RG_FQMTR_EN_MASK, RG_FQMTR_EN_SHIFT);
-
-	printk(BIOS_INFO, "%s: input=%#x, output=%u\n", __func__, val, fqmtr_data);
 
 	config_interface(RG_FQMTR_CLK_CK_PDN_SET, 1,
 			 RG_FQMTR_CLK_CK_PDN_MASK, RG_FQMTR_CLK_CK_PDN_SHIFT);
@@ -158,25 +146,24 @@ static void rtc_measure_all_clock(struct rtc_clk_freq *result)
 	config_interface(RG_FQMTR_CKSEL, FQMTR_FIX_CLK_26M, RG_FQMTR_CKSEL_MASK,
 			 RG_FQMTR_CKSEL_SHIFT);
 	udelay(100);
-	result->fqm26m_ck = rtc_get_frequency_meter(0, FQMTR_FQM26M_CK, 4);
+	result->fqm26m_ck = rtc_measure_frequency_meter(FQMTR_FQM26M_CK, 4);
 
 	/* Select DCXO_32 as target clock */
 	config_interface(RG_FQMTR_CKSEL, FQMTR_FIX_CLK_26M, RG_FQMTR_CKSEL_MASK,
 			 RG_FQMTR_CKSEL_SHIFT);
 	udelay(100);
-	result->dcxo_f32k_ck = rtc_get_frequency_meter(0, FQMTR_DCXO_F32K_CK, 3970);
+	result->dcxo_f32k_ck = rtc_measure_frequency_meter(FQMTR_DCXO_F32K_CK, 3970);
 
 	/* Select 26M as target clock */
 	config_interface(RG_FQMTR_CKSEL, FQMTR_FIX_CLK_EOSC_32K, RG_FQMTR_CKSEL_MASK,
 			 RG_FQMTR_CKSEL_SHIFT);
 	udelay(100);
-	result->fqm26m_target_ck = rtc_get_frequency_meter(0, FQMTR_FQM26M_CK, 4);
+	result->fqm26m_target_ck = rtc_measure_frequency_meter(FQMTR_FQM26M_CK, 4);
 }
 
 static bool rtc_frequency_meter_check(void)
 {
 	struct rtc_clk_freq result;
-	u16 osc32con, val;
 
 	if (!wait_us(EOSC_CHECK_CLK_TIMEOUT_US,
 		     (rtc_measure_all_clock(&result), rtc_eosc_check_clock(&result)))) {
@@ -184,41 +171,34 @@ static bool rtc_frequency_meter_check(void)
 		return false;
 	}
 
+	return true;
+}
+
+bool rtc_gpio_init(void)
+{
+	/* GPI mode and pull enable + pull down */
+	u16 mask = (RTC_CON_LPSTA_RAW | RTC_CON_LPRST | RTC_XOSC32_LPEN |
+		    RTC_EOSC32_LPEN);
+	return rtc_clrset_trigger(RTC_CON,
+				  (u16)(~mask) | RTC_CON_GPU | RTC_CON_F32KOB,
+				  RTC_CON_GPEN | RTC_CON_GOE);
+}
+
+static bool rtc_eosc_cali_and_write(void)
+{
+	u16 osc32con, val;
+
 	val = rtc_eosc_cali();
 	printk(BIOS_DEBUG, "before set ENB_HW_Mode: EOSC cali val = %#x\n", val);
 	/* ENB_HW_Mode */
 	osc32con = OSC32CON_ANALOG_SETTING | RTC_REG_XOSC32_ENB;
 	val = (val & RTC_XOSCCALI_MASK) | osc32con;
 	printk(BIOS_DEBUG, "after set ENB_HW_Mode: EOSC cali val = %#x\n", val);
-	rtc_xosc_write(val);
-
+	if (!rtc_xosc_write(val)) {
+		printk(BIOS_ERR, "%s: rtc_xosc_write failed\n", __func__);
+		return false;
+	}
 	return true;
-}
-
-static bool rtc_clrset_trigger(u16 addr, u16 clr_bits, u16 set_bits)
-{
-	u16 rdata;
-
-	rtc_read(addr, &rdata);
-
-	rdata &= ~clr_bits;
-	rdata |= set_bits;
-
-	rtc_write(addr, rdata);
-
-	return rtc_write_trigger();
-}
-
-bool rtc_gpio_init(void)
-{
-	/* GPI mode and pull enable + pull down */
-	rtc_clrset_trigger(RTC_CON,
-			   (u16)(~(RTC_CON_LPSTA_RAW | RTC_CON_LPRST |
-				   RTC_XOSC32_LPEN | RTC_EOSC32_LPEN) |
-				 RTC_CON_GPU | RTC_CON_F32KOB),
-			   RTC_CON_GPEN | RTC_CON_GOE);
-
-	return rtc_write_trigger();
 }
 
 static bool rtc_hw_init(void)
@@ -228,18 +208,13 @@ static bool rtc_hw_init(void)
 
 	stopwatch_init_usecs_expire(&sw, BBPU_RELOAD_TIMEOUT_US);
 
-	rtc_read(RTC_BBPU, &rdata);
-	rtc_write(RTC_BBPU,
-		  rdata | RTC_BBPU_KEY | RTC_BBPU_RESET_ALARM |
-		  (RTC_BBPU_RESET_SPAR & (~RTC_BBPU_SPAR_SW)));
-	rtc_write_trigger();
+	rtc_clrset_trigger(RTC_BBPU, RTC_BBPU_SPAR_SW,
+			   RTC_BBPU_KEY | RTC_BBPU_RESET_ALARM | RTC_BBPU_RESET_SPAR);
 
 	do {
-		rtc_read(RTC_BBPU, &rdata);
-		rtc_write(RTC_BBPU, rdata | RTC_BBPU_KEY | RTC_BBPU_RELOAD);
-		rtc_write_trigger();
-		rtc_read(RTC_BBPU, &rdata);
+		rtc_clrset_trigger(RTC_BBPU, 0, RTC_BBPU_KEY | RTC_BBPU_RELOAD);
 
+		rtc_read(RTC_BBPU, &rdata);
 		if (!(rdata & (RTC_BBPU_RESET_ALARM | RTC_BBPU_RESET_SPAR)))
 			return true;
 
@@ -269,7 +244,7 @@ static bool rtc_lpd_init(void)
 	if (!rtc_clrset_trigger(RTC_CON, RTC_CON_LPRST, 0))
 		return false;
 
-	if (!rtc_clrset_trigger(RTC_CON, RTC_CON_LPRST, RTC_XOSC32_LPEN))
+	if (!rtc_clrset_trigger(RTC_CON, RTC_CON_LPRST, RTC_EOSC32_LPEN))
 		return false;
 
 	if (!rtc_clrset_trigger(RTC_CON, 0, RTC_CON_LPRST))
@@ -282,9 +257,7 @@ static bool rtc_lpd_init(void)
 	printk(BIOS_INFO, "%s: RTC_CON=%#x\n", __func__, rdata);
 
 	/* bit 7 for low power detected in preloader */
-	rtc_read(RTC_CON, &rdata);
-	rtc_write(RTC_SPAR0, rdata | RTC_PDN1_PWRON_TIME);
-	if (!rtc_write_trigger())
+	if (!rtc_clrset_trigger(RTC_SPAR0, 0, RTC_PDN1_PWRON_TIME))
 		return false;
 
 	return true;
@@ -344,6 +317,9 @@ static void secure_rtc_init(void)
 
 static bool rtc_init_after_recovery(void)
 {
+	if (!rtc_eosc_cali_and_write())
+		return false;
+
 	/* write powerkeys */
 	if (!rtc_powerkey_init())
 		return false;
@@ -373,45 +349,56 @@ static void rtc_recovery_flow(void)
 {
 	printk(BIOS_INFO, "%s: enter\n", __func__);
 
+	/* Set SCK_TOP_XTAL_SEL = 1, select internal EOSC */
 	config_interface(SCK_TOP_XTAL_SEL_ADDR, 1, SCK_TOP_XTAL_SEL_MASK,
 			 SCK_TOP_XTAL_SEL_SHIFT);
 	udelay(100);
 
 	if (!retry(RECOVERY_RETRY_COUNT,
-		   rtc_frequency_meter_check() &&
-		   rtc_init_after_recovery())) {
+		   rtc_init_after_recovery() &&
+		   rtc_frequency_meter_check())) {
 		printk(BIOS_ERR, "%s: rtc recovery retry failed!!\n", __func__);
 	}
 }
 
 static bool rtc_first_boot_init(void)
 {
-	u16 rdata;
 	printk(BIOS_INFO, "%s: Enter\n", __func__);
 
-	rtc_read(RTC_BBPU, &rdata);
-	rtc_write(RTC_BBPU, rdata | RTC_BBPU_KEY | RTC_BBPU_RESET_SPAR);
-	if (!rtc_write_trigger())
+	/* Set SCK_TOP_XTAL_SEL = 1, select internal EOSC */
+	config_interface(SCK_TOP_XTAL_SEL_ADDR, 1, SCK_TOP_XTAL_SEL_MASK,
+			 SCK_TOP_XTAL_SEL_SHIFT);
+	udelay(100);
+
+	if (!rtc_eosc_cali_and_write())
 		return false;
 
+	/* write powerkeys */
+	if (!rtc_powerkey_init()) {
+		printk(BIOS_ERR, "%s: rtc_powerkey_init failed\n", __func__);
+		return false;
+	}
+
 	if (!mt6685_writeif_unlock()) {
-		printk(BIOS_ERR,
-		       "%s: mt6685_writeif_unlock failed after BBPU written\n", __func__);
+		printk(BIOS_ERR, "%s: mt6685_writeif_unlock failed\n", __func__);
 		return false;
 	}
 
 	if (!rtc_gpio_init())
 		return false;
 
-	/* write powerkeys */
-	rtc_read(RTC_AL_SEC, &rdata);
-	rtc_write(RTC_AL_SEC, rdata & (~RTC_K_EOSC32_VTCXO_ON_SEL));
-	rtc_read(RTC_AL_YEA, &rdata);
-	rtc_write(RTC_AL_YEA, (rdata & RTC_AL_YEA_MASK) | RTC_K_EOSC_RSV_7 | RTC_K_EOSC_RSV_6);
+	if (!rtc_hw_init())
+		return false;
 
+	if (!rtc_reg_init())
+		return false;
+
+	if (!rtc_lpd_init())
+		return false;
+
+	/* MT6685 needs to write POWERKEY again to unlock RTC after LPD init */
 	if (!rtc_powerkey_init()) {
-		printk(BIOS_ERR,
-		       "%s: rtc_powerkey_init failed\n", __func__);
+		printk(BIOS_ERR, "%s: rtc_powerkey_init failed after lpd init\n", __func__);
 		return false;
 	}
 
@@ -421,47 +408,10 @@ static bool rtc_first_boot_init(void)
 		return false;
 	}
 
-	rtc_read(RTC_BBPU, &rdata);
-	rtc_write(RTC_BBPU, rdata | RTC_BBPU_KEY | RTC_BBPU_RESET_SPAR);
-
-	if (!rtc_write_trigger()) {
-		printk(BIOS_ERR,
-		       "%s rtc_write_trigger failed after BBPU written\n", __func__);
-		return false;
-	}
-
-	if (!mt6685_writeif_unlock()) {
-		printk(BIOS_ERR,
-		       "%s mt6685_writeif_unlock failed after BBPU written\n", __func__);
-		return false;
-	}
-
-	if (!rtc_lpd_init())
-		return false;
-
-	/* MT6685 needs to write POWERKEY again to unlock RTC */
-	if (!rtc_powerkey_init()) {
-		printk(BIOS_ERR,
-		       "%s: rtc_powerkey_init failed after lpd init\n", __func__);
-		return false;
-	}
-
-	if (!mt6685_writeif_unlock()) {
-		printk(BIOS_ERR,
-		       "%s mt6685_writeif_unlock failed after POWERKEY written\n", __func__);
-		return false;
-	}
+	secure_rtc_init();
 
 	if (!rtc_frequency_meter_check())
 		return false;
-
-	if (!rtc_hw_init())
-		return false;
-
-	if (!rtc_reg_init())
-		return false;
-
-	secure_rtc_init();
 
 	return true;
 }
@@ -475,26 +425,17 @@ static void rtc_enable_dcxo(void)
 	if (!mt6685_writeif_unlock())
 		printk(BIOS_ERR, "mt6685_writeif_unlock() failed\n");
 
-	rtc_read(RTC_BBPU, &rdata);
-	rtc_write(RTC_BBPU, rdata | RTC_BBPU_KEY | RTC_BBPU_RELOAD);
-	rtc_write_trigger();
-	rtc_read(RTC_OSC32CON, &rdata);
+	rtc_clrset_trigger(RTC_BBPU, 0, RTC_BBPU_KEY | RTC_BBPU_RELOAD);
 
+	rtc_read(RTC_OSC32CON, &rdata);
 	/* 0: f32k_ck src = dcxo_ck */
 	rtc_xosc_write(rdata & ~RTC_EMBCK_SRC_SEL);
 
-	rtc_read(RTC_BBPU, &rdata);
-	rtc_write(RTC_BBPU, rdata | RTC_BBPU_KEY | RTC_BBPU_RELOAD);
-	rtc_write_trigger();
+	rtc_clrset_trigger(RTC_BBPU, 0, RTC_BBPU_KEY | RTC_BBPU_RELOAD);
 
-	rtc_read(RTC_CON, &rdata);
-	con = rdata;
-
-	rtc_read(RTC_OSC32CON, &rdata);
-	osc32con = rdata;
-
-	rtc_read(RTC_AL_SEC, &rdata);
-	sec = rdata;
+	rtc_read(RTC_CON, &con);
+	rtc_read(RTC_OSC32CON, &osc32con);
+	rtc_read(RTC_AL_SEC, &sec);
 
 	printk(BIOS_INFO, "%s con = %#x, osc32con = %#x, sec = %#x\n", __func__,
 	       con, osc32con, sec);
@@ -503,7 +444,6 @@ static void rtc_enable_dcxo(void)
 void rtc_boot(void)
 {
 	bool need_secure_rtc_set_ck = false;
-	struct rtc_clk_freq result;
 	u16 rdata;
 	u16 rtc_diff;
 	u16 rtc_con;
@@ -527,12 +467,6 @@ void rtc_boot(void)
 	   rtc_pwrkey2 == RTC_POWERKEY2_KEY))
 		rtc_enable_dcxo();
 
-	/* Check if clock sources match existing 32K */
-	rtc_measure_all_clock(&result);
-
-	if (!rtc_eosc_check_clock(&result))
-		printk(BIOS_INFO, "Enter first boot init.\n");
-
 	rtc_read(RTC_POWERKEY1, &rtc_pwrkey1);
 	rtc_read(RTC_POWERKEY2, &rtc_pwrkey2);
 	rtc_read(RTC_CON, &rtc_con);
@@ -550,18 +484,31 @@ void rtc_boot(void)
 	       rtc_bbpu, rtc_con, rtc_osc32con,
 	       rtc_al_sec, rtc_al_yea);
 
-	rtc_read(RTC_BBPU, &rtc_bbpu);
-	rtc_write(RTC_BBPU, rtc_bbpu | RTC_BBPU_KEY | RTC_BBPU_RELOAD);
-
-	if (!rtc_write_trigger() || !mt6685_writeif_unlock()) {
+	if (!rtc_clrset_trigger(RTC_BBPU, 0, RTC_BBPU_KEY | RTC_BBPU_RELOAD) ||
+	    !mt6685_writeif_unlock()) {
 		rtc_recovery_flow();
 	} else {
+		u16 rtc_spar;
+		bool spare_pwkey_lpd;
+
 		rtc_read(RTC_POWERKEY1, &rtc_pwrkey1);
 		rtc_read(RTC_POWERKEY2, &rtc_pwrkey2);
+		/*
+		 * SPAR_PWRKEY_MATCH_LPD is the powerkey that carries a reset
+		 * signal: it is cleared by VRTC28 LPD when VRTC loses power.
+		 * So a warm boot (RTC kept power) requires the main powerkeys
+		 * to match AND this LPD powerkey to still be matched.
+		 */
+		rtc_read(RTC_SPAR_MACRO, &rtc_spar);
+		spare_pwkey_lpd = !!(rtc_spar & BIT(RTC_SPAR_PWRKEY_MATCH_LPD_SHIFT));
+
 		if (rtc_pwrkey1 != RTC_POWERKEY1_KEY ||
-		    rtc_pwrkey2 != RTC_POWERKEY2_KEY) {
-			printk(BIOS_INFO, "%s: powerkey1 = %#x, powerkey2 = %#x\n", __func__,
-			       rtc_pwrkey1, rtc_pwrkey2);
+		    rtc_pwrkey2 != RTC_POWERKEY2_KEY ||
+		    !spare_pwkey_lpd) {
+			/* Cold boot / power loss: full init + calibration */
+			printk(BIOS_INFO,
+			       "%s: powerkey1 = %#x, powerkey2 = %#x, rtc_spar = %#x, lpd_pwkey = %u\n",
+			       __func__, rtc_pwrkey1, rtc_pwrkey2, rtc_spar, spare_pwkey_lpd);
 			if (!rtc_first_boot_init())
 				rtc_recovery_flow();
 		} else {
@@ -571,20 +518,22 @@ void rtc_boot(void)
 	}
 
 	/* Set RTC EOSC calibration period = 8sec */
-	rtc_read(RTC_AL_DOW, &rdata);
-	rtc_write(RTC_AL_DOW, rdata | RTC_EOSC_CALI_TD_8SEC);
-	rtc_write_trigger();
+	rtc_clrset_trigger(RTC_AL_DOW, 0, RTC_EOSC_CALI_TD_8SEC);
 
 	/* Make sure RTC get the latest register info. */
-	rtc_read(RTC_BBPU, &rtc_bbpu);
-	rtc_write(RTC_BBPU, rtc_bbpu | RTC_BBPU_KEY | RTC_BBPU_RELOAD);
-	rtc_write_trigger();
+	rtc_clrset_trigger(RTC_BBPU, 0, RTC_BBPU_KEY | RTC_BBPU_RELOAD);
 
 	/* HW K EOSC mode whatever power off (including plug out battery) */
-	rtc_read(RTC_AL_YEA, &rtc_al_yea);
-	/* HW K EOSC mode whatever power off (including plug out battery) */
-	rtc_write(RTC_AL_YEA, ((rtc_al_yea | RTC_K_EOSC_RSV_0) &
-		  (~RTC_K_EOSC_RSV_1)) & (~RTC_K_EOSC_RSV_2));
+	rtc_clrset_trigger(RTC_AL_YEA, RTC_K_EOSC_RSV_1 | RTC_K_EOSC_RSV_2,
+			   RTC_K_EOSC_RSV_0);
+
+	/* Defensive patch: Check and enable EOSC HW calibration if disabled */
+	rtc_read(RTC_OSC32CON, &rdata);
+	if (!(rdata & RTC_EMBCK_SEL_K_EOSC)) {
+		printk(BIOS_WARNING, "EOSC HW calibration was disabled, re-enabling\n");
+		rdata |= RTC_EMBCK_SEL_K_EOSC;
+		rtc_xosc_write(rdata);
+	}
 
 	/* Write Protection Key to unlock RG_OCT1_RTC32K_1V8_0 */
 	config_interface(TMA_KEY, 0x7a, TMA_KEY_MASK, TMA_KEY_SHIFT);
@@ -612,21 +561,16 @@ void rtc_boot(void)
 			 RG_RTC_EOSC32_CK_PDN_MASK, RG_RTC_EOSC32_CK_PDN_SHIFT);
 
 	/* Set register to let MD know 32k status */
-	rtc_read(RTC_SPAR0, &rdata);
-	rtc_write(RTC_SPAR0, (rdata & ~RTC_SPAR0_32K_LESS));
-
 	printk(BIOS_INFO, "32k-less mode\n");
-	rtc_write_trigger();
+	rtc_clrset_trigger(RTC_SPAR0, RTC_SPAR0_32K_LESS, 0);
 
-	rtc_read(RTC_BBPU, &rtc_bbpu);
-	rtc_write(RTC_BBPU, rtc_bbpu | RTC_BBPU_KEY | RTC_BBPU_RELOAD);
-	rtc_write_trigger();
+	rtc_clrset_trigger(RTC_BBPU, 0, RTC_BBPU_KEY | RTC_BBPU_RELOAD);
 
 	/* Clear ONESHOT bit to solve alarm issue */
+	rtc_clrset_trigger(RTC_IRQ_EN, RTC_IRQ_EN_ONESHOT, 0);
+
 	rtc_read(RTC_IRQ_EN, &rdata);
-	rtc_write(RTC_IRQ_EN, rdata & ~RTC_IRQ_EN_ONESHOT);
-	rtc_write_trigger();
-	rtc_read(RTC_IRQ_EN, &rdata);
+
 	printk(BIOS_INFO, "check RTC_IRQ_EN = %#x\n", rdata);
 
 	if (need_secure_rtc_set_ck)
@@ -636,9 +580,7 @@ void rtc_boot(void)
 static void rtc_get_tick(struct rtc_time *tm)
 {
 	u16 rdata;
-	rtc_read(RTC_BBPU, &rdata);
-	rtc_write(RTC_BBPU, rdata | RTC_BBPU_KEY | RTC_BBPU_RELOAD);
-	rtc_write_trigger();
+	rtc_clrset_trigger(RTC_BBPU, 0, RTC_BBPU_KEY | RTC_BBPU_RELOAD);
 
 	rtc_read(RTC_TC_SEC, &rdata);
 	tm->sec = rdata;
@@ -651,6 +593,9 @@ static void rtc_get_tick(struct rtc_time *tm)
 
 	rtc_read(RTC_TC_DOM, &rdata);
 	tm->mday = rdata;
+
+	rtc_read(RTC_TC_DOW, &rdata);
+	tm->wday = rdata;
 
 	rtc_read(RTC_TC_MTH, &rdata);
 	tm->mon = rdata & RTC_TC_MTH_MASK;

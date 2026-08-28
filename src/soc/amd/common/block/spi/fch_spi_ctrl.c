@@ -1,23 +1,37 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
-#include <console/console.h>
-#include <spi_flash.h>
-#include <soc/pci_devs.h>
 #include <amdblocks/lpc.h>
+#include <amdblocks/psp.h>
 #include <amdblocks/smi.h>
 #include <amdblocks/spi.h>
+#include <console/console.h>
+#include <delay.h>
+#include <boot_device.h>
 #include <device/pci_ops.h>
 #include <lib.h>
+#include <soc/pci_devs.h>
+#include <spi_flash.h>
 #include <timer.h>
 #include <types.h>
 
+/*
+ * Default SPI CS line. When PSP fails to boot from CS0 it will
+ * attempt to boot from other CS lines as well. Keep track of the
+ * boot source for DUAL SPI access support.
+ */
+static uint8_t default_cs;
+
 #define GRANULARITY_TEST_4k		0x0000f000		/* bits 15-12 */
 #define WORD_TO_DWORD_UPPER(x)		((x << 16) & 0xffff0000)
+
+#define SPI_SEMAPHORE_TIMEOUT_MS	1000
 
 /* SPI MMIO registers */
 #define SPI_RESTRICTED_CMD1		0x04
 #define SPI_RESTRICTED_CMD2		0x08
 #define SPI_CNTRL1			0x0c
+#define SPI_ALT_CS_REG			0x1d
+#define   SPI_ALT_CS_REG_MASK		0x03
 #define SPI_CMD_CODE			0x45
 #define SPI_CMD_TRIGGER			0x47
 #define   SPI_CMD_TRIGGER_EXECUTE	BIT(7)
@@ -114,9 +128,17 @@ static int execute_command(void)
 void spi_init(void)
 {
 	printk(BIOS_DEBUG, "%s: SPI BAR at 0x%08lx\n", __func__, spi_get_bar());
+	default_cs = spi_read8(SPI_ALT_CS_REG) & SPI_ALT_CS_REG_MASK;
+	printk(BIOS_DEBUG, "%s: Booting from SPI CS%d\n", __func__, default_cs);
+}
+
+int boot_device_spi_cs(void)
+{
+	return default_cs;
 }
 
 static uint8_t cmd_code;
+static uint8_t alt_cs;
 static uint8_t tx_byte_count;
 static uint8_t rx_byte_count;
 static uint8_t fifo[SPI_FIFO_DEPTH];
@@ -127,6 +149,7 @@ void fch_spi_backup_registers(void)
 	if (ENV_SMM && (spi_read8(SPI_MISC_CNTRL) & SPI_SEMAPHORE_BIOS_LOCKED))
 		return;
 
+	alt_cs = spi_read8(SPI_ALT_CS_REG);
 	cmd_code = spi_read8(SPI_CMD_CODE);
 	tx_byte_count = spi_read8(SPI_TX_BYTE_COUNT);
 	rx_byte_count = spi_read8(SPI_RX_BYTE_COUNT);
@@ -141,6 +164,7 @@ void fch_spi_restore_registers(void)
 	if (ENV_SMM && (spi_read8(SPI_MISC_CNTRL) & SPI_SEMAPHORE_BIOS_LOCKED))
 		return;
 
+	spi_write8(SPI_ALT_CS_REG, alt_cs);
 	spi_write8(SPI_CMD_CODE, cmd_code);
 	spi_write8(SPI_TX_BYTE_COUNT, tx_byte_count);
 	spi_write8(SPI_RX_BYTE_COUNT, rx_byte_count);
@@ -152,7 +176,6 @@ void fch_spi_restore_registers(void)
 static int spi_ctrlr_xfer(const struct spi_slave *slave, const void *dout,
 			size_t bytesout, void *din, size_t bytesin)
 {
-	size_t count;
 	uint8_t cmd;
 	uint8_t *bufin = din;
 	const uint8_t *bufout = dout;
@@ -185,14 +208,12 @@ static int spi_ctrlr_xfer(const struct spi_slave *slave, const void *dout,
 	spi_write8(SPI_TX_BYTE_COUNT, bytesout);
 	spi_write8(SPI_RX_BYTE_COUNT, bytesin);
 
-	for (count = 0; count < bytesout; count++)
-		spi_write8(SPI_FIFO + count, bufout[count]);
+	spi_write_block(SPI_FIFO, bufout, bytesout);
 
 	if (execute_command())
 		return -1;
 
-	for (count = 0; count < bytesin; count++)
-		bufin[count] = spi_read8(SPI_FIFO + count + bytesout);
+	spi_read_block(SPI_FIFO + bytesout, bufin, bytesin);
 
 	return 0;
 }
@@ -317,10 +338,66 @@ static int fch_spi_flash_protect(const struct spi_flash *flash, const struct reg
 	return 0;
 }
 
+/*
+ * Polls SPI_MUTEX_PSP_OWNS (bit 10) and SPI_MUTEX_HFP_OWNS (bit 9) until
+ * both are clear, then sets SPI_MUTEX_HBIOS_OWNS (bit 5).
+ * Returns -1 on timeout.
+ */
+static int spi_semaphore_claim(void)
+{
+	uint16_t reg16;
+	struct stopwatch sw;
+
+	stopwatch_init_msecs_expire(&sw, SPI_SEMAPHORE_TIMEOUT_MS);
+
+	do {
+		reg16 = spi_read16(SPI_MISC_CNTRL);
+		if (reg16 & (SPI_MUTEX_PSP_OWNS | SPI_MUTEX_HFP_OWNS)) {
+			udelay(10);
+			continue;
+		}
+
+		/* HW prevents claiming ownership if PSP/HFP grab it first; read back to confirm. */
+		spi_write16(SPI_MISC_CNTRL, reg16 | SPI_MUTEX_HBIOS_OWNS);
+		reg16 = spi_read16(SPI_MISC_CNTRL);
+		if ((reg16 & SPI_MUTEX_HBIOS_OWNS) &&
+		    !(reg16 & (SPI_MUTEX_PSP_OWNS | SPI_MUTEX_HFP_OWNS)))
+			return 0;
+
+		udelay(10);
+	} while (!stopwatch_expired(&sw));
+
+	printk(BIOS_ERR,
+		"FCH SPI: semaphore timeout, held by %s (SPI_MISC_CNTRL=0x%04x)\n",
+		(reg16 & SPI_MUTEX_PSP_OWNS) ? "PSP" :
+		(reg16 & SPI_MUTEX_HFP_OWNS) ? "HFP" : "unknown",
+		reg16);
+	return -1;
+}
+
+/* Clear SPI_MUTEX_HBIOS_OWNS (bit 5) so the PSP or HFP can access SPI. */
+static void spi_semaphore_release(void)
+{
+	uint16_t reg16;
+
+	reg16 = spi_read16(SPI_MISC_CNTRL);
+	spi_write16(SPI_MISC_CNTRL, reg16 & ~SPI_MUTEX_HBIOS_OWNS);
+}
+
 /* Block PSP SMI while operating on the SPI flash */
 static int spi_ctrlr_claim_bus(const struct spi_slave *slave)
 {
 	uint8_t reg8;
+
+	if (psp_get_hsti_state_rom_armor_enforced()) {
+		printk(BIOS_ERR, "PSP ROM Armor is enforced, cannot access SPI flash directly\n");
+		return -1;
+	}
+
+	if (CONFIG(SOC_AMD_COMMON_BLOCK_SPI_SEMAPHORE)) {
+		if (spi_semaphore_claim())
+			return -1;
+	}
 
 	if (CONFIG(SOC_AMD_COMMON_BLOCK_PSP_SMI)) {
 		if (ENV_RAMSTAGE || ENV_SMM) {
@@ -333,18 +410,37 @@ static int spi_ctrlr_claim_bus(const struct spi_slave *slave)
 			spi_write8(SPI_MISC_CNTRL, reg8 | SPI_SEMAPHORE_BIOS_LOCKED);
 	}
 
+	/* Set chip select line */
+	if (slave->cs <= 3) {
+		reg8 = spi_read8(SPI_ALT_CS_REG);
+		if ((reg8 & SPI_ALT_CS_REG_MASK) != slave->cs) {
+			reg8 &= ~SPI_ALT_CS_REG_MASK;
+			reg8 |= slave->cs;
+			spi_write8(SPI_ALT_CS_REG, reg8);
+		}
+	}
+
 	return 0;
 }
 
-/* Allow PSP SMI when not operating on the SPI flash */
+/* Release the SPI bus claimed by spi_ctrlr_claim_bus(). */
 static void spi_ctrlr_release_bus(const struct spi_slave *slave)
 {
 	uint8_t reg8;
 
+	/* Reset chip select line */
+	reg8 = spi_read8(SPI_ALT_CS_REG);
+	if ((reg8 & SPI_ALT_CS_REG_MASK) != default_cs) {
+		reg8 &= ~SPI_ALT_CS_REG_MASK;
+		reg8 |= default_cs;
+		spi_write8(SPI_ALT_CS_REG, reg8);
+	}
 	if (ENV_RAMSTAGE && CONFIG(SOC_AMD_COMMON_BLOCK_PSP_SMI)) {
 		reg8 = spi_read8(SPI_MISC_CNTRL);
 		spi_write8(SPI_MISC_CNTRL, reg8 & ~SPI_SEMAPHORE_BIOS_LOCKED);
 	}
+	if (CONFIG(SOC_AMD_COMMON_BLOCK_SPI_SEMAPHORE))
+		spi_semaphore_release();
 }
 
 static const struct spi_ctrlr fch_spi_flash_ctrlr = {

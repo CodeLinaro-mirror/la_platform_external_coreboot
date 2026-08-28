@@ -2,10 +2,13 @@
 
 #include <cf9_reset.h>
 #include <device/mmio.h>
+#include <device/pci_def.h>
 #include <device/pci_ops.h>
 #include <device/smbus_host.h>
 #include <commonlib/helpers.h>
 #include <console/console.h>
+#include <cpu/x86/cache.h>
+#include <cpu/x86/mtrr.h>
 #include <delay.h>
 #include <lib.h>
 #include <southbridge/intel/common/hpet.h>
@@ -37,8 +40,10 @@
 #define CBR_CMD		((1 << 3) | (1 << 2))
 #define NORMAL_OP_CMD	((1 << 3) | (1 << 2) | (1 << 1))
 
-#define UBDIMM 1
-#define SODIMM 2
+#define PINEVIEW_DID_MASK   0xfff0
+#define PINEVIEW_MOBILE_DID 0xa010
+#define SPD_DDR2_REFERENCE_RAW_CARD_USED 62
+#define SPD_DDR2_REFERENCE_RAW_CARD_MASK 0x1f
 
 #define TOTAL_CHANNELS 1
 #define TOTAL_DIMMS 2
@@ -90,14 +95,30 @@ static inline void barrier(void)
 	 __asm__ __volatile__("": : :"memory");
 }
 
+static bool detect_platform_is_mobile(void)
+{
+	u16 did = pci_read_config16(HOST_BRIDGE, PCI_DEVICE_ID) & PINEVIEW_DID_MASK;
+
+	return did == PINEVIEW_MOBILE_DID;
+}
+
+static bool sdram_is_sodimm(const struct sysinfo *s)
+{
+	return s->dimm_type == DIMM_TYPE_SODIMM;
+}
+
 static int decode_spd(struct dimminfo *d, int i)
 {
-	d->type = 0;
+	d->type = DIMM_TYPE_UNKNOWN;
 	if (d->spd_data[20] == 0x2) {
-		d->type = UBDIMM;
+		d->type = DIMM_TYPE_UDIMM;
 	} else if (d->spd_data[20] == 0x4) {
-		d->type = SODIMM;
+		d->type = DIMM_TYPE_SODIMM;
+	} else {
+		return 1;
 	}
+	if (d->spd_data[11] & 0x02)
+		return 1;
 	d->sides = (d->spd_data[5] & 0x7) + 1;
 	d->banks = (d->spd_data[17] >> 2) - 1;
 	d->chip_capacity = d->banks;
@@ -110,16 +131,18 @@ static int decode_spd(struct dimminfo *d, int i)
 	d->tAAmin = d->spd_data[26];
 	d->tCKmin = d->spd_data[25];
 	d->width = (d->spd_data[13] >> 3) - 1;
+	/* Supported DDR2: 4 or 8 banks, x8 or x16, 1 or 2 ranks */
+	if (d->banks > 1 || d->width > 1 || d->sides > 2)
+		return 1;
+	if (d->rows < 12 || d->rows > 15 || d->cols < 9 || d->cols > 10)
+		return 1;
 	d->page_size = (d->width+1) * (1 << d->cols); // Bytes
 	d->tRAS = d->spd_data[30];
 	d->tRP = d->spd_data[27];
 	d->tRCD = d->spd_data[29];
 	d->tWR = d->spd_data[36];
 	d->ranks = d->sides; // XXX
-#if CONFIG(DEBUG_RAM_SETUP)
-	const char *ubso[2] = { "UB", "SO" };
-#endif
-	PRINTK_DEBUG("%s-DIMM %d\n", &ubso[d->type][0], i);
+	PRINTK_DEBUG("%s-DIMM %d\n", d->type == DIMM_TYPE_UDIMM ? "UDIMM" : "SODIMM");
 	PRINTK_DEBUG("  Sides     : %d\n", d->sides);
 	PRINTK_DEBUG("  Banks     : %d\n", d->banks);
 	PRINTK_DEBUG("  Ranks     : %d\n", d->ranks);
@@ -131,94 +154,111 @@ static int decode_spd(struct dimminfo *d, int i)
 	return 0;
 }
 
+static u8 find_dimm_config_dt(const struct dimminfo *d)
+{
+	if (!d->card_type)
+		return 0;
+	if (d->ranks == 1 && d->width == 0)
+		return 1;
+	if (d->ranks == 2 && d->width == 0)
+		return 2;
+	if (d->ranks == 1 && d->width == 1)
+		return 3;
+
+	die("Unsupported UDIMM rank/width config\n");
+}
+
 /*
- * RAM Config:    DIMMB-DIMMA
- *		0 EMPTY-EMPTY
- *		1 EMPTY-x16SS
- *		2 EMPTY-x16DS
- *		3 x16SS-x16SS
- *		4 x16DS-x16DS
- *		5 EMPTY- x8DS
- *		6 x8DS - x8DS
+ * DIMM configuration encoding from vendor MRC.
+ *
+ * Desktop/UDIMM:
+ *   0 NC_NC
+ *   1 x8SS_NC
+ *   2 x8DS_NC
+ *   3 x16SS_NC
+ *   4 NC_x8SS
+ *   5 x8SS_x8SS
+ *   6 x8DS_x8SS
+ *   7 x16SS_x8SS
+ *   8 NC_x8DS
+ *   9 x8SS_x8DS
+ *   A x8DS_x8DS
+ *   B x16SS_x8DS
+ *   C NC_x16SS
+ *   D x8SS_x16SS
+ *   E x8DS_x16SS
+ *   F x16SS_x16SS
+ *
+ * DDR2 SO-DIMM/mobile:
+ *   0 NC_NC
+ *   1 NC_x16SS
+ *   2 NC_x16DS
+ *   3 x16SS_x16SS
+ *   4 x16DS_x16DS
+ *   5 NC_x8DS
+ *   6 x8DS_x8DS
  */
 static void find_ramconfig(struct sysinfo *s, u32 chan)
 {
-	if (s->dimms[chan>>1].sides == 0) {
-		// NC
-		if (s->dimms[(chan>>1) + 1].sides == 0) {
-			// NC/NC
-			s->dimm_config[chan] = 0;
-		} else if (s->dimms[(chan>>1) + 1].sides == 1) {
-			// NC/{8,16}SS
-			s->dimm_config[chan] = 1;
-		} else {
-			// NC/DS
-			if (s->dimms[(chan>>1) + 1].width == 0) {
-				// NC/8DS
+	u8 dimma = chan >> 1;
+	u8 dimmb = dimma + 1;
+
+	if (!sdram_is_sodimm(s)) {
+		u8 dimma_config = find_dimm_config_dt(&s->dimms[dimma]);
+		u8 dimmb_config = find_dimm_config_dt(&s->dimms[dimmb]);
+
+		s->dimm_config[chan] = dimma_config | (dimmb_config << 2);
+		return;
+	}
+
+	/*
+	 * Match the vendor MB/SO-DIMM encoding. A single populated SO-DIMM is
+	 * encoded as NC_xxx regardless of which physical socket is populated.
+	 */
+	if (DIMM_IS_POPULATED(s->dimms, dimma) && DIMM_IS_POPULATED(s->dimms, dimmb)) {
+		s->dimm_config[chan] = 3;
+		if (s->dimms[dimma].sides > 1)
+			s->dimm_config[chan]++;
+		if (s->dimms[dimma].width == 0 && s->dimms[dimma].sides > 1)
+			s->dimm_config[chan] = 6;
+	} else if (DIMM_IS_POPULATED(s->dimms, dimma) || DIMM_IS_POPULATED(s->dimms, dimmb)) {
+		s->dimm_config[chan] = 1;
+		if (s->dimms[dimma].sides > 1 || s->dimms[dimmb].sides > 1) {
+			s->dimm_config[chan]++;
+			if (s->dimms[dimma].width == 0 || s->dimms[dimmb].width == 0)
 				s->dimm_config[chan] = 5;
-			} else {
-				// NC/16DS
-				s->dimm_config[chan] = 2;
-			}
-		}
-	} else if (s->dimms[chan>>1].sides == 1) {
-		// SS
-		if (s->dimms[(chan>>1) + 1].sides == 0) {
-			// {8,16}SS/NC
-			s->dimm_config[chan] = 1;
-		} else if (s->dimms[(chan>>1) + 1].sides == 1) {
-			// SS/SS
-			if (s->dimms[chan>>1].width == 0) {
-				if (s->dimms[(chan>>1) + 1].width == 0) {
-					// 8SS/8SS
-					s->dimm_config[chan] = 3;
-				} else {
-					// 8SS/16SS
-					die("Mixed Not supported\n");
-				}
-			} else {
-				if (s->dimms[(chan>>1) + 1].width == 0) {
-					// 16SS/8SS
-					die("Mixed Not supported\n");
-				} else {
-					// 16SS/16SS
-					s->dimm_config[chan] = 3;
-				}
-			}
-		} else {
-			// {8,16}SS/8DS
-			die("Mixed Not supported\n");
 		}
 	} else {
-		// DS
-		if (s->dimms[(chan>>1) + 1].sides == 0) {
-			// DS/NC
-			if (s->dimms[chan>>1].width == 0) {
-				// 8DS/NC
-				s->dimm_config[chan] = 5;
-			} else {
-				s->dimm_config[chan] = 4;
-			}
-		} else if (s->dimms[(chan>>1) + 1].sides == 1) {
-			// 8DS/{8,16}SS
-			if (s->dimms[chan>>1].width == 0) {
-				die("Mixed Not supported\n");
-			} else {
-				if (s->dimms[(chan>>1) + 1].width == 0) {
-					die("Mixed Not supported\n");
-				} else {
-					// 16DS/16DS
-					s->dimm_config[chan] = 4;
-				}
-			}
-		} else {
-			// DS/DS
-			if (s->dimms[chan>>1].width == 0 && s->dimms[(chan>>1)+1].width == 0) {
-				// 8DS/8DS
-				s->dimm_config[chan] = 6;
-			}
-		}
+		s->dimm_config[chan] = 0;
 	}
+}
+
+#define USED_DDR2_SPD_DATA_SIZE 64
+
+static bool sdram_read_spd(u8 spd_addr, u8 *spd_data)
+{
+	int val;
+	u8 byte, retry;
+
+	if (spd_addr == 0)
+		return false;
+
+	if (i2c_eeprom_read(spd_addr, 0, USED_DDR2_SPD_DATA_SIZE, spd_data)
+	    == USED_DDR2_SPD_DATA_SIZE)
+		return true;
+
+	for (byte = 0; byte < USED_DDR2_SPD_DATA_SIZE; byte++) {
+		for (retry = 0; retry < 3; retry++) {
+			val = smbus_read_byte(spd_addr, byte);
+			if (val >= 0)
+				break;
+		}
+		if (val < 0)
+			return false;
+		spd_data[byte] = val;
+	}
+
+	return true;
 }
 
 static void sdram_read_spds(struct sysinfo *s)
@@ -226,11 +266,14 @@ static void sdram_read_spds(struct sysinfo *s)
 	u8 i, chan;
 	s->dt0mode = 0;
 	FOR_EACH_DIMM(i) {
-		if (i2c_eeprom_read(s->spd_map[i], 0, 64, s->dimms[i].spd_data) != 64)
+		if (!sdram_read_spd(s->spd_map[i], s->dimms[i].spd_data)) {
 			s->dimms[i].card_type = 0;
+			continue;
+		}
 
-		s->dimms[i].card_type = s->dimms[i].spd_data[62] & 0x1f;
-		hexdump(s->dimms[i].spd_data, 64);
+		s->dimms[i].card_type = s->dimms[i].spd_data[SPD_DDR2_REFERENCE_RAW_CARD_USED] &
+						SPD_DDR2_REFERENCE_RAW_CARD_MASK;
+		hexdump(s->dimms[i].spd_data, USED_DDR2_SPD_DATA_SIZE);
 	}
 
 	s->spd_type = 0;
@@ -249,6 +292,12 @@ static void sdram_read_spds(struct sysinfo *s)
 	int err = 1;
 	FOR_EACH_POPULATED_DIMM(s->dimms, i) {
 		err = decode_spd(&s->dimms[i], i);
+		if (err)
+			break;
+		if (s->dimm_type == DIMM_TYPE_UNKNOWN)
+			s->dimm_type = s->dimms[i].type;
+		else if (s->dimm_type != s->dimms[i].type)
+			die("Mixed DIMM types not supported\n");
 		s->dt0mode |= (s->dimms[i].spd_data[49] & 0x2) >> 1;
 	}
 	if (err) {
@@ -299,6 +348,9 @@ static void sdram_detect_smallest_params(struct sysinfo *s)
 		3000, // 667
 		2500, // 800
 	};
+	static const u32 trfc_extension[6] = {
+		0, 250, 333, 500, 667, 750,
+	};
 
 	u8 i;
 	u32 maxtras = 0;
@@ -315,8 +367,14 @@ static void sdram_detect_smallest_params(struct sysinfo *s)
 		maxtrp  = MAX(maxtrp,  (s->dimms[i].spd_data[27] * 1000) >> 2);
 		maxtrcd = MAX(maxtrcd, (s->dimms[i].spd_data[29] * 1000) >> 2);
 		maxtwr  = MAX(maxtwr,  (s->dimms[i].spd_data[36] * 1000) >> 2);
-		maxtrfc = MAX(maxtrfc, (s->dimms[i].spd_data[42] * 1000) +
-				       (s->dimms[i].spd_data[40] & 0xf));
+		const u8 trfc_ext = s->dimms[i].spd_data[40];
+		const u8 trfc_idx = (trfc_ext >> 1) & 0x7;
+		if (trfc_idx >= ARRAY_SIZE(trfc_extension))
+			die("Unsupported DDR2 tRFC extension\n");
+		u32 add_trfc = trfc_extension[trfc_idx];
+		if (trfc_ext & 1)
+			add_trfc += 256000;
+		maxtrfc = MAX(maxtrfc, (s->dimms[i].spd_data[42] * 1000) + add_trfc);
 		maxtwtr = MAX(maxtwtr, (s->dimms[i].spd_data[37] * 1000) >> 2);
 		maxtrrd = MAX(maxtrrd, (s->dimms[i].spd_data[28] * 1000) >> 2);
 		maxtrtp = MAX(maxtrtp, (s->dimms[i].spd_data[38] * 1000) >> 2);
@@ -359,11 +417,41 @@ static void sdram_detect_smallest_params(struct sysinfo *s)
 	PRINTK_DEBUG("\ttRTP: %d\n", s->selected_timings.tRTP);
 }
 
+static void sdram_update_clock_dependent_vars(struct sysinfo *s)
+{
+	if (s->selected_timings.mem_clock == MEM_CLOCK_800MHz) {
+		s->nodll = 0;
+		s->maxpi = 63;
+		s->pioffset = 0;
+	} else {
+		s->nodll = 1;
+		s->maxpi = 15;
+		s->pioffset = 1;
+	}
+}
+
+static enum mem_clk get_max_mem_clock(void)
+{
+	u8 ddr_freq_cap = 0;
+
+	ddr_freq_cap |= (pci_read_config8(HOST_BRIDGE, 0xe3) & 0x80) >> 7;
+	ddr_freq_cap |= (pci_read_config8(HOST_BRIDGE, 0xe4) & 0x03) << 1;
+
+	switch (ddr_freq_cap) {
+	case 6:
+		return MEM_CLOCK_667MHz;
+	case 5:
+	case 0: /* No limit */
+		return MEM_CLOCK_800MHz;
+	default:
+		die("Unknown CAPID max DDR frequency %u\n", ddr_freq_cap);
+	}
+}
+
 static void sdram_detect_ram_speed(struct sysinfo *s)
 {
 	u8 cas, reg8;
 	u32 reg32;
-	u32 freq = 0;
 	u32 fsb = 0;
 	u8 i;
 	u8 commoncas = 0;
@@ -371,21 +459,22 @@ static void sdram_detect_ram_speed(struct sysinfo *s)
 	u8 lowcas    = 0;
 
 	// Core frequency
-	fsb = (pci_read_config8(HOST_BRIDGE, 0xe3) & 0x70) >> 4;
-	if (fsb) {
-		fsb = 5 - fsb;
-	} else {
+	switch (mchbar_read8(CLKCFG) & 0x07) {
+	case 0x2:
 		fsb = FSB_CLOCK_800MHz;
+		break;
+	case 0x3:
+		fsb = FSB_CLOCK_667MHz;
+		break;
+	default:
+		die("Unsupported core frequency\n");
 	}
 
 	// DDR frequency
-	freq  = (pci_read_config8(HOST_BRIDGE, 0xe3) & 0x80) >> 7;
-	freq |= (pci_read_config8(HOST_BRIDGE, 0xe4) & 0x03) << 1;
-	if (freq) {
-		freq = 6 - freq;
-	} else {
-		freq = MEM_CLOCK_800MHz;
-	}
+	enum mem_clk freq = get_max_mem_clock();
+	// FIXME ddr3...
+	if (sdram_is_sodimm(s))
+		freq = MEM_CLOCK_667MHz;
 
 	// Detect a common CAS latency
 	commoncas = 0xff;
@@ -481,21 +570,16 @@ static void sdram_detect_ram_speed(struct sysinfo *s)
 	reg32 |= reg8 << 4;
 	mchbar_write32(CLKCFG, reg32);
 
-	s->selected_timings.mem_clock = ((mchbar_read32(CLKCFG) >> 4) & 0x7) - 2;
-	if (s->selected_timings.mem_clock == MEM_CLOCK_800MHz) {
+	reg8 = ((mchbar_read32(CLKCFG) >> 4) & 0x7) - 2;
+	if (reg8 == MEM_CLOCK_800MHz) {
 		PRINTK_DEBUG("MCH validated at 800MHz\n");
-		s->nodll = 0;
-		s->maxpi = 63;
-		s->pioffset = 0;
-	} else if (s->selected_timings.mem_clock == MEM_CLOCK_667MHz) {
+	} else if (reg8 == MEM_CLOCK_667MHz) {
 		PRINTK_DEBUG("MCH validated at 667MHz\n");
-		s->nodll = 1;
-		s->maxpi = 15;
-		s->pioffset = 1;
 	} else {
-		PRINTK_DEBUG("MCH set to unknown (%02x)\n",
-			(uint8_t)s->selected_timings.mem_clock & 0xff);
+		die("MCH set to unsupported DDR frequency (%02x)\n", reg8);
 	}
+
+	s->selected_timings.mem_clock = reg8;
 }
 
 static void sdram_clk_crossing(struct sysinfo *s)
@@ -529,41 +613,51 @@ static void sdram_clk_crossing(struct sysinfo *s)
 		mchbar_write32(CLKXSSH2MD + 4, 0);
 	}
 
-	static const u32 clkcross2[2][2][8] = {
-	{
-		{	// FSB = 667, DDR = 667
-			0x00000000, 0x08010204, 0x00000000, 0x08010204,
-			0x00000000, 0x00000000, 0x00000000, 0x04080102,
+	/* Settings for 1:1 ratio between FSB:DDR */
+	static const u32 clkcross2_same[8] = {
+		0x00000000, 0x08010204, 0x00000000, 0x08010204,
+		0x00000000, 0x00000000, 0x00000000, 0x04080102,
+	};
+	static const u32 clkcross2_dt[2][8] = {
+		{	// FSB = 667, DDR = 800
+			0x04080000, 0x10010200, 0x10000000, 0x20010408,
+			0x00000000, 0x00000200, 0x02040000, 0x08100102,
 		},
+		{	// FSB = 800, DDR = 667
+			0x10000000, 0x20010408, 0x04080000, 0x10010200,
+			0x00000000, 0x00000000, 0x08000000, 0x10200204,
+		},
+	};
+	static const u32 clkcross2_mb[2][8] = {
 		{	// FSB = 667, DDR = 800
 			0x04080000, 0x10010002, 0x10000000, 0x20010208,
 			0x00000000, 0x00000004, 0x02040000, 0x08100102,
 		},
-	},
-	{
 		{	// FSB = 800, DDR = 667
 			0x10000000, 0x20010208, 0x04080000, 0x10010002,
 			0x00000000, 0x00000000, 0x08000000, 0x10200204,
 		},
-		{	// FSB = 800, DDR = 800
-			0x00000000, 0x08010204, 0x00000000, 0x08010204,
-			0x00000000, 0x00000000, 0x00000000, 0x04080102,
-		},
-	},
 	};
+	const u32 *clkcross2;
+	if (fsb_freq == ddr_freq) {
+		clkcross2 = clkcross2_same;
+	} else {
+		const u8 cross_idx = fsb_freq > ddr_freq;
+		clkcross2 = (s->is_mobile ? clkcross2_mb : clkcross2_dt)[cross_idx];
+	}
 
-	mchbar_write32(CLKXSSH2MCBYP,       clkcross2[fsb_freq][ddr_freq][0]);
-	mchbar_write32(CLKXSSH2MCRDQ,       clkcross2[fsb_freq][ddr_freq][0]);
-	mchbar_write32(CLKXSSH2MCRDCST,     clkcross2[fsb_freq][ddr_freq][0]);
-	mchbar_write32(CLKXSSH2MCBYP + 4,   clkcross2[fsb_freq][ddr_freq][1]);
-	mchbar_write32(CLKXSSH2MCRDQ + 4,   clkcross2[fsb_freq][ddr_freq][1]);
-	mchbar_write32(CLKXSSH2MCRDCST + 4, clkcross2[fsb_freq][ddr_freq][1]);
-	mchbar_write32(CLKXSSMC2H,          clkcross2[fsb_freq][ddr_freq][2]);
-	mchbar_write32(CLKXSSMC2H + 4,      clkcross2[fsb_freq][ddr_freq][3]);
-	mchbar_write32(CLKXSSMC2HALT,       clkcross2[fsb_freq][ddr_freq][4]);
-	mchbar_write32(CLKXSSMC2HALT + 4,   clkcross2[fsb_freq][ddr_freq][5]);
-	mchbar_write32(CLKXSSH2X2MD,        clkcross2[fsb_freq][ddr_freq][6]);
-	mchbar_write32(CLKXSSH2X2MD + 4,    clkcross2[fsb_freq][ddr_freq][7]);
+	mchbar_write32(CLKXSSH2MCBYP,       clkcross2[0]);
+	mchbar_write32(CLKXSSH2MCRDQ,       clkcross2[0]);
+	mchbar_write32(CLKXSSH2MCRDCST,     clkcross2[0]);
+	mchbar_write32(CLKXSSH2MCBYP + 4,   clkcross2[1]);
+	mchbar_write32(CLKXSSH2MCRDQ + 4,   clkcross2[1]);
+	mchbar_write32(CLKXSSH2MCRDCST + 4, clkcross2[1]);
+	mchbar_write32(CLKXSSMC2H,          clkcross2[2]);
+	mchbar_write32(CLKXSSMC2H + 4,      clkcross2[3]);
+	mchbar_write32(CLKXSSMC2HALT,       clkcross2[4]);
+	mchbar_write32(CLKXSSMC2HALT + 4,   clkcross2[5]);
+	mchbar_write32(CLKXSSH2X2MD,        clkcross2[6]);
+	mchbar_write32(CLKXSSH2X2MD + 4,    clkcross2[7]);
 }
 
 static void sdram_clkmode(struct sysinfo *s)
@@ -597,7 +691,7 @@ static void sdram_clkmode(struct sysinfo *s)
 
 static void sdram_timings(struct sysinfo *s)
 {
-	u8 i, j, ch, r, ta1, ta2, ta3, ta4, trp, bank, page, flag;
+	u8 i, j, ta1, ta2, ta3, ta4, trp, bank, page, flag;
 	u8 reg8, wl;
 	u16 reg16;
 	u32 reg32, reg2;
@@ -619,13 +713,12 @@ static void sdram_timings(struct sysinfo *s)
 
 	mchbar_write8(C0LATCTRL, (wl - 3) << 4 | (s->selected_timings.CAS - 3));
 
-	FOR_EACH_POPULATED_RANK(s->dimms, ch, r) {
-		i = ch << 1;
+	FOR_EACH_POPULATED_DIMM(s->dimms, i) {
 		if (s->dimms[i].banks == 1) {
 			trp = 1;
 			bank = 0;
 		}
-		if (s->dimms[i].page_size == 2048) {
+		if ((s->dimms[i].width + s->dimms[i].cols - 9) > 1) {
 			page = 1;
 		}
 	}
@@ -774,12 +867,18 @@ static void sdram_timings(struct sysinfo *s)
 	mchbar_clrbits8(BYPKNRULE, 0x03);
 	mchbar_clrbits8(SHBONUSREG, 0x03);
 	mchbar_setbits8(C0BYPCTRL, 1 << 0);
-	mchbar_setbits16(CSHRMISCCTL1, 1 << 9);
+	if (s->selected_timings.mem_clock == MEM_CLOCK_667MHz)
+		mchbar_setbits16(CSHRMISCCTL1, 1 << 9);
 
-	for (i = 0; i < 8; i++) {
-		/* FIXME: Hardcoded for DDR2 SO-DIMMs */
-		mchbar_clrsetbits32(C0DLLRCVCTLy(i), 0x3f3f3f3f, 0x0c0c0c0c);
+	if (sdram_is_sodimm(s)) {
+		reg32 = 0x0c0c0c0c;
+	} else if (s->selected_timings.mem_clock == MEM_CLOCK_667MHz) {
+		reg32 = 0x10101010;
+	} else {
+		reg32 = 0x14141414;
 	}
+	for (i = 0; i < 8; i++)
+		mchbar_clrsetbits32(C0DLLRCVCTLy(i), 0x3f3f3f3f, reg32);
 	/* RDCS to RCVEN delay: Program coarse common to all bytelanes to default tCL + 1 */
 	mchbar_clrsetbits32(C0STATRDCTRL, 0xf << 16, (s->selected_timings.CAS + 1) << 16);
 
@@ -798,29 +897,29 @@ static void sdram_timings(struct sysinfo *s)
 }
 
 /* Program clkset0's register for Kcoarse, Tap, PI, DBEn and DBSel */
-static void sdram_p_clkset0(const struct pllparam *pll, u8 f, u8 i)
+static void sdram_p_clkset0(const struct pllparam *pll, u8 f, u8 i, u8 pidelay)
 {
 	mchbar_clrsetbits16(C0CKTX, 0xc440,
 			(pll->clkdelay[f][i] << 14) |
 			(pll->dben[f][i] << 10) |
 			(pll->dbsel[f][i] << 6));
 
-	mchbar_clrsetbits8(C0TXCK0DLL, 0x3f, pll->pi[f][i]);
+	mchbar_clrsetbits8(C0TXCK0DLL, 0x3f, pll->pi[f][i] + pidelay);
 }
 
 /* Program clkset1's register for Kcoarse, Tap, PI, DBEn and DBSel */
-static void sdram_p_clkset1(const struct pllparam *pll, u8 f, u8 i)
+static void sdram_p_clkset1(const struct pllparam *pll, u8 f, u8 i, u8 pidelay)
 {
 	mchbar_clrsetbits32(C0CKTX, 0x00030880,
 			(pll->clkdelay[f][i] << 16) |
 			(pll->dben[f][i] << 11) |
 			(pll->dbsel[f][i] << 7));
 
-	mchbar_clrsetbits8(C0TXCK1DLL, 0x3f, pll->pi[f][i]);
+	mchbar_clrsetbits8(C0TXCK1DLL, 0x3f, pll->pi[f][i] + pidelay);
 }
 
 /* Program CMD0 and CMD1 registers for Kcoarse, Tap, PI, DBEn and DBSel */
-static void sdram_p_cmd(const struct pllparam *pll, u8 f, u8 i)
+static void sdram_p_cmd(const struct pllparam *pll, u8 f, u8 i, u8 pidelay)
 {
 	u8 reg8;
 	/* Clock Group Index 3 */
@@ -831,13 +930,13 @@ static void sdram_p_cmd(const struct pllparam *pll, u8 f, u8 i)
 	reg8 = pll->clkdelay[f][i] << 4;
 	mchbar_clrsetbits8(C0CMDTX2, 3 << 4, reg8);
 
-	reg8 = pll->pi[f][i];
+	reg8 = pll->pi[f][i] + pidelay;
 	mchbar_clrsetbits8(C0TXCMD0DLL, 0x3f, reg8);
 	mchbar_clrsetbits8(C0TXCMD1DLL, 0x3f, reg8);
 }
 
 /* Program CTRL registers for Kcoarse, Tap, PI, DBEn and DBSel */
-static void sdram_p_ctrl(const struct pllparam *pll, u8 f, u8 i)
+static void sdram_p_ctrl(const struct pllparam *pll, u8 f, u8 i, u8 pidelay)
 {
 	u8 reg8;
 	u32 reg32;
@@ -851,7 +950,7 @@ static void sdram_p_ctrl(const struct pllparam *pll, u8 f, u8 i)
 	reg32 |= ((u32)pll->clkdelay[f][i]) << 27;
 	mchbar_clrsetbits32(C0CTLTX2, 0x01bf0000, reg32);
 
-	reg8 = pll->pi[f][i];
+	reg8 = pll->pi[f][i] + pidelay;
 	mchbar_clrsetbits8(C0TXCTL0DLL, 0x3f, reg8);
 	mchbar_clrsetbits8(C0TXCTL1DLL, 0x3f, reg8);
 
@@ -864,12 +963,12 @@ static void sdram_p_ctrl(const struct pllparam *pll, u8 f, u8 i)
 	reg32 |= ((u32)pll->clkdelay[f][i]) << 10;
 	mchbar_clrsetbits32(C0CMDTX2, 0xff << 8, reg32);
 
-	reg8 = pll->pi[f][i];
+	reg8 = pll->pi[f][i] + pidelay;
 	mchbar_clrsetbits8(C0TXCTL2DLL, 0x3f, reg8);
 	mchbar_clrsetbits8(C0TXCTL3DLL, 0x3f, reg8);
 }
 
-static void sdram_p_dqs(struct pllparam *pll, u8 f, u8 clk)
+static void sdram_p_dqs(const struct pllparam *pll, u8 f, u8 clk, u8 pidelay)
 {
 	u8 rank, dqs, reg8, j;
 	u32 reg32;
@@ -889,11 +988,11 @@ static void sdram_p_dqs(struct pllparam *pll, u8 f, u8 clk)
 	mchbar_clrsetbits32(C0DQSDQRyTX3(rank), 1 << (dqs * 2 + 17) | 1 << (dqs * 2 + 16),
 			reg32);
 
-	reg8 = pll->pi[f][clk];
+	reg8 = pll->pi[f][clk] + pidelay;
 	mchbar_clrsetbits8(C0TXDQS0R0DLL + j, 0x3f, reg8);
 }
 
-static void sdram_p_dq(struct pllparam *pll, u8 f, u8 clk)
+static void sdram_p_dq(const struct pllparam *pll, u8 f, u8 clk, u8 pidelay)
 {
 	u8 rank, dq, reg8, j;
 	u32 reg32;
@@ -912,14 +1011,14 @@ static void sdram_p_dq(struct pllparam *pll, u8 f, u8 clk)
 	reg32 = ((u32)pll->clkdelay[f][clk]) << (dq*2);
 	mchbar_clrsetbits32(C0DQSDQRyTX3(rank), 1 << (dq * 2 + 1) | 1 << (dq * 2), reg32);
 
-	reg8 = pll->pi[f][clk];
+	reg8 = pll->pi[f][clk] + pidelay;
 	mchbar_clrsetbits8(C0TXDQ0R0DLL + j, 0x3f, reg8);
 }
 
 /* WDLL programming: Perform HPLL/MPLL calibration after write levelization */
 static void sdram_calibratepll(struct sysinfo *s, u8 pidelay)
 {
-	struct pllparam pll = {
+	static const struct pllparam pll_mb = {
 		.pi = {
 		{	/* DDR = 667 */
 			3, 3, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
@@ -993,30 +1092,87 @@ static void sdram_calibratepll(struct sysinfo *s, u8 pidelay)
 		}}
 	};
 
+	static const struct pllparam pll_dt = {
+		.pi = {
+		{	/* DDR = 667 */
+			0, 0, 4, 4, 7, 7, 7, 7, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+			3, 3, 2, 2, 2, 2, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1,
+			2, 2, 2, 2, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6, 6,
+			6, 6, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6,
+		},
+		{	/* DDR = 800 */
+			53, 53, 10, 10, 0,  0,  0,  0,  35, 35, 35, 35, 41, 41, 41,
+			41, 41, 41, 41, 41, 46, 46, 46, 46, 54, 54, 54, 54, 48, 48,
+			48, 48, 48, 48, 48, 48, 45, 45, 45, 45, 3,  3,  3,  3,  10,
+			10, 10, 10, 10, 10, 10, 10, 15, 15, 15, 15, 23, 23, 23, 23,
+			18, 18, 18, 18, 18, 18, 18, 18, 15, 15, 15, 15,
+		}},
+
+		.dben = {
+		{	/* DDR = 667 */
+			0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		},
+		{	/* DDR = 800 */
+			1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		}},
+
+		.dbsel = {
+		{	/* DDR = 667 */
+			0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		},
+		{	/* DDR = 800 */
+			0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		}},
+
+		.clkdelay = {
+		{	/* DDR = 667 */
+			0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		},
+		{	/* DDR = 800 */
+			0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+			1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+		}}
+	};
+
+	const struct pllparam *pll = sdram_is_sodimm(s) ? &pll_mb : &pll_dt;
+
 	u8 i, f;
 	if (s->selected_timings.mem_clock == MEM_CLOCK_667MHz) {
 		f = 0;
 	} else {
 		f = 1;
 	}
-	for (i = 0; i < 72; i++) {
-		pll.pi[f][i] += pidelay;
-	}
-
 	/* Disable Dynamic DQS Slave Setting Per Rank */
 	mchbar_clrbits8(CSHRDQSCMN, 1 << 7);
 	mchbar_clrsetbits16(CSHRPDCTL4, 0x3fff, 0x1fff);
 
-	sdram_p_clkset0(&pll, f, 0);
-	sdram_p_clkset1(&pll, f, 1);
-	sdram_p_cmd(&pll,     f, 2);
-	sdram_p_ctrl(&pll,    f, 4);
+	sdram_p_clkset0(pll, f, 0, pidelay);
+	sdram_p_clkset1(pll, f, 1, pidelay);
+	sdram_p_cmd(pll,     f, 2, pidelay);
+	sdram_p_ctrl(pll,    f, 4, pidelay);
 
 	for (i = 0; i < 32; i++) {
-		sdram_p_dqs(&pll, f, i + 40);
+		sdram_p_dqs(pll, f, i + 40, pidelay);
 	}
 	for (i = 0; i < 32; i++) {
-		sdram_p_dq(&pll, f, i + 8);
+		sdram_p_dq(pll, f, i + 8, pidelay);
 	}
 }
 
@@ -1185,8 +1341,8 @@ static void sdram_dlltiming(struct sysinfo *s)
 /* FIXME: This only applies to DDR2 */
 static void sdram_rcomp(struct sysinfo *s)
 {
-	u8  i, j, reg8, rcompp, rcompn, srup, srun;
-	u16 reg16;
+	u8 i, j, reg8, rcompp, rcompn, srup, srun;
+	u16 reg16, lutpbase, lutnbase;
 	u32 reg32, rcomp1, rcomp2;
 
 	static const u8  rcompslew = 0x0a;
@@ -1205,6 +1361,7 @@ static void sdram_rcomp(struct sysinfo *s)
 	TABLE u8  rcompstr[7]    = {  0x66,   0x00,   0xaa,   0x55,   0x55,   0x77,   0x77};
 	TABLE u16 rcompscomp[7]  = {0xa22a, 0x0000, 0xe22e, 0xe22e, 0xe22e, 0xa22a, 0xa22a};
 	TABLE u8  rcompdelay[7]  = {     1,      0,      0,      0,      0,      1,      1};
+	TABLE u8  rcompscompoff[7] = {0x09,   0x00,   0x00,   0x00,   0x00,   0x07,   0x07};
 	TABLE u16 rcompf[7]      = {0x1114, 0x0000, 0x0505, 0x0909, 0x0909, 0x0a0a, 0x0a0a};
 	TABLE u8  rcompstr2[7]   = {  0x00,   0x55,   0x55,   0xaa,   0xaa,   0x55,   0xaa};
 	TABLE u16 rcompscomp2[7] = {0x0000, 0xe22e, 0xe22e, 0xe22e, 0x8228, 0xe22e, 0x8228};
@@ -1302,9 +1459,10 @@ static void sdram_rcomp(struct sysinfo *s)
 		mchbar_write8(C0RCOMPMULTx(i), rcompstr[i]);
 		mchbar_write16(C0SCOMPVREFx(i), rcompscomp[i]);
 		mchbar_clrsetbits8(C0DCOMPx(i), 0x03, rcompdelay[i]);
-		if (i == 2) {
-			/* FIXME: Why are we rewriting this? */
-			mchbar_clrsetbits16(C0RCOMPCTRLx(i), 0xf << 12, reg16 << 12);
+		if (sdram_is_sodimm(s) && i == 2) {
+			/* SO-DIMM group 2 uses config-dependent RCOMP values. */
+			if (s->dimm_config[0] == 0)
+				mchbar_clrbits16(C0RCOMPCTRLx(i), 0xf << 12);
 
 			mchbar_write8(C0RCOMPMULTx(i), rcompstr2[s->dimm_config[0]]);
 			mchbar_write16(C0SCOMPVREFx(i), rcompscomp2[s->dimm_config[0]]);
@@ -1322,15 +1480,17 @@ static void sdram_rcomp(struct sysinfo *s)
 		mchbar_clrbits16(C0SLEWPDLUTx(i) + 2, 0x3f3f);
 	}
 
-	/* FIXME: Hardcoded */
-	mchbar_clrsetbits8(C0ODTRECORDX,    0x3f, 0x36);
-	mchbar_clrsetbits8(C0DQSODTRECORDX, 0x3f, 0x36);
+	/* FIXME: DDR3 uses 0x3f here. */
+	reg8 = s->dimm_config[0] == 0 ? 0x00 : 0x36;
+	mchbar_clrsetbits8(C0ODTRECORDX, 0x3f, reg8);
+	mchbar_clrsetbits8(C0DQSODTRECORDX, 0x3f, reg8);
 
 	FOR_EACH_RCOMP_GROUP(i) {
 		mchbar_clrbits8(C0RCOMPCTRLx(i), 3 << 5);
 		mchbar_clrbits16(C0RCOMPCTRLx(i) + 2, 0x0706);
 		mchbar_clrbits16(C0RCOMPOSVx(i), 0x7f7f);
-		mchbar_clrbits16(C0SCOMPOFFx(i), 0x3f3f);
+		reg16 = rcompscompoff[i] * 0x0101;
+		mchbar_clrsetbits16(C0SCOMPOFFx(i), 0x3f3f, reg16);
 		mchbar_clrbits16(C0DCOMPOFFx(i), 0x1f1f);
 		mchbar_clrbits8(C0DCOMPOFFx(i) + 2, 0x1f);
 	}
@@ -1389,52 +1549,80 @@ static void sdram_rcomp(struct sysinfo *s)
 			srup = (mchbar_read8(C0RCOMPCTRLx(i) + 1) & 0xc0) >> 6;
 			srun = (mchbar_read8(C0RCOMPCTRLx(i) + 1) & 0x30) >> 4;
 
+			if (rcompp < (1 << (srup + 1)))
+				die("RCOMP group %u P base underflow: raw=%u granularity=%u\n",
+				    i, rcompp, srup);
+			if (rcompn < (1 << (srun + 1)))
+				die("RCOMP group %u N base underflow: raw=%u granularity=%u\n",
+				    i, rcompn, srun);
+
 			/* FIXME: Why not do a single word write? */
-			reg16 = (u16)(rcompp - (1 << (srup + 1))) << 8;
+			lutpbase = rcompp - (1 << (srup + 1));
+			reg16 = lutpbase << 8;
 			mchbar_clrsetbits16(C0SLEWBASEx(i), 0x7f << 8, reg16);
 
-			reg16 = (u16)(rcompn - (1 << (srun + 1)));
-			mchbar_clrsetbits8(C0SLEWBASEx(i), 0x7f, (u8)reg16);
+			lutnbase = rcompn - (1 << (srun + 1));
+			mchbar_clrsetbits8(C0SLEWBASEx(i), 0x7f, (u8)lutnbase);
 		}
 
-		reg8 = rcompp - (1 << (srup + 1));
-		for (i = 0, j = reg8; i < 4; i++, j += (1 << srup)) {
+		lutpbase = rcompp - (1 << (srup + 1));
+		for (i = 0, j = lutpbase; i < 4; i++, j += (1 << srup)) {
+			if (j >= ARRAY_SIZE(rcomplut))
+				die("RCOMP P LUT index out of range: %u\n", j);
 			mchbar_clrsetbits8(C0SLEWPULUTx(0) + i, 0x3f, rcomplut[j][0]);
 		}
 
-		for (i = 0, j = reg8; i < 4; i++, j += (1 << srup)) {
-			if (s->dimm_config[0] < 3 || s->dimm_config[0] == 5) {
+		for (i = 0, j = lutpbase; i < 4; i++, j += (1 << srup)) {
+			if (j >= ARRAY_SIZE(rcomplut))
+				die("RCOMP P LUT index out of range: %u\n", j);
+			if (!sdram_is_sodimm(s)) {
+				mchbar_clrsetbits8(C0SLEWPULUTx(2) + i, 0x3f, rcomplut[j][4]);
+			} else if (s->dimm_config[0] < 3 || s->dimm_config[0] == 5) {
 				mchbar_clrsetbits8(C0SLEWPULUTx(2) + i, 0x3f, rcomplut[j][10]);
 			}
 		}
 
-		for (i = 0, j = reg8; i < 4; i++, j += (1 << srup)) {
+		for (i = 0, j = lutpbase; i < 4; i++, j += (1 << srup)) {
+			if (j >= ARRAY_SIZE(rcomplut))
+				die("RCOMP P LUT index out of range: %u\n", j);
 			mchbar_clrsetbits8(C0SLEWPULUTx(3) + i, 0x3f, rcomplut[j][6]);
 			mchbar_clrsetbits8(C0SLEWPULUTx(4) + i, 0x3f, rcomplut[j][6]);
 		}
 
-		for (i = 0, j = reg8; i < 4; i++, j += (1 << srup)) {
+		for (i = 0, j = lutpbase; i < 4; i++, j += (1 << srup)) {
+			if (j >= ARRAY_SIZE(rcomplut))
+				die("RCOMP P LUT index out of range: %u\n", j);
 			mchbar_clrsetbits8(C0SLEWPULUTx(5) + i, 0x3f, rcomplut[j][8]);
 			mchbar_clrsetbits8(C0SLEWPULUTx(6) + i, 0x3f, rcomplut[j][8]);
 		}
 
-		reg8 = rcompn - (1 << (srun + 1));
-		for (i = 0, j = reg8; i < 4; i++, j += (1 << srun)) {
+		lutnbase = rcompn - (1 << (srun + 1));
+		for (i = 0, j = lutnbase; i < 4; i++, j += (1 << srun)) {
+			if (j >= ARRAY_SIZE(rcomplut))
+				die("RCOMP N LUT index out of range: %u\n", j);
 			mchbar_clrsetbits8(C0SLEWPDLUTx(0) + i, 0x3f, rcomplut[j][1]);
 		}
 
-		for (i = 0, j = reg8; i < 4; i++, j += (1 << srun)) {
-			if (s->dimm_config[0] < 3 || s->dimm_config[0] == 5) {
+		for (i = 0, j = lutnbase; i < 4; i++, j += (1 << srun)) {
+			if (j >= ARRAY_SIZE(rcomplut))
+				die("RCOMP N LUT index out of range: %u\n", j);
+			if (!sdram_is_sodimm(s)) {
+				mchbar_clrsetbits8(C0SLEWPDLUTx(2) + i, 0x3f, rcomplut[j][5]);
+			} else if (s->dimm_config[0] < 3 || s->dimm_config[0] == 5) {
 				mchbar_clrsetbits8(C0SLEWPDLUTx(2) + i, 0x3f, rcomplut[j][11]);
 			}
 		}
 
-		for (i = 0, j = reg8; i < 4; i++, j += (1 << srun)) {
+		for (i = 0, j = lutnbase; i < 4; i++, j += (1 << srun)) {
+			if (j >= ARRAY_SIZE(rcomplut))
+				die("RCOMP N LUT index out of range: %u\n", j);
 			mchbar_clrsetbits8(C0SLEWPDLUTx(3) + i, 0x3f, rcomplut[j][7]);
 			mchbar_clrsetbits8(C0SLEWPDLUTx(4) + i, 0x3f, rcomplut[j][7]);
 		}
 
-		for (i = 0, j = reg8; i < 4; i++, j += (1 << srun)) {
+		for (i = 0, j = lutnbase; i < 4; i++, j += (1 << srun)) {
+			if (j >= ARRAY_SIZE(rcomplut))
+				die("RCOMP N LUT index out of range: %u\n", j);
 			mchbar_clrsetbits8(C0SLEWPDLUTx(5) + i, 0x3f, rcomplut[j][9]);
 			mchbar_clrsetbits8(C0SLEWPDLUTx(6) + i, 0x3f, rcomplut[j][9]);
 		}
@@ -1445,7 +1633,7 @@ static void sdram_rcomp(struct sysinfo *s)
 /* FIXME: The ODT tables are for DDR2 only! */
 static void sdram_odt(struct sysinfo *s)
 {
-	u8 rankindex = 0;
+	u8 r, rankindex = 0;
 
 	static const u16 odt_rankctrl[16] = {
 	/*	 NC_NC,  1R_NC,     NV,  2R_NC,  NC_1R,  1R_1R,     NV,  2R_1R, */
@@ -1460,58 +1648,116 @@ static void sdram_odt(struct sysinfo *s)
 		0x0000, 0x0000, 0x0000, 0x0000, 0x0000, 0x4444, 0x0000, 0x4444,
 	};
 
-	switch (s->dimms[0].ranks) {
-	case 0:
-		if (s->dimms[1].ranks == 0) {
-			rankindex = 0;
-		} else if (s->dimms[1].ranks == 1) {
-			rankindex = 4;
-		} else if (s->dimms[1].ranks == 2) {
-			rankindex = 12;
-		}
-		break;
-	case 1:
-		if (s->dimms[1].ranks == 0) {
-			rankindex = 1;
-		} else if (s->dimms[1].ranks == 1) {
-			rankindex = 5;
-		} else if (s->dimms[1].ranks == 2) {
-			rankindex = 13;
-		}
-		break;
-	case 2:
-		if (s->dimms[1].ranks == 0) {
-			rankindex = 3;
-		} else if (s->dimms[1].ranks == 1) {
-			rankindex = 7;
-		} else if (s->dimms[1].ranks == 2) {
-			rankindex = 15;
-		}
-		break;
-	}
+	FOR_EACH_RANK_IN_CHANNEL(r)
+	if (rank_is_populated(s->dimms, 0, r))
+		rankindex |= 1 << r;
 
 	/* Program the ODT Matrix */
 	mchbar_write16(C0ODT, odt_matrix[rankindex]);
 
 	/* Program the ODT Rank Control */
 	mchbar_write16(C0ODTRKCTRL, odt_rankctrl[rankindex]);
+
+	mchbar_clrsetbits16(C0ODTCTRL, 0x0fff, 0x0668);
+	mchbar_clrsetbits32(C0CKECTRL, (7 << 24) | (7 << 17) | (1 << 16) | (0x0f << 10),
+			    (3 << 24) | (3 << 17) | (0x0f << 10));
+	if (s->selected_timings.mem_clock == MEM_CLOCK_800MHz && s->selected_timings.CAS == 6)
+		mchbar_write8(C0CKEDELAY, 0x89);
+	else
+		mchbar_write8(C0CKEDELAY, 0x78);
+
+	if (!sdram_is_sodimm(s))
+		mchbar_clrsetbits32(C0COARSEDLY1, 0xcccccccc, 0x44444444);
 }
 
 static void sdram_mmap(struct sysinfo *s)
 {
-	TABLE u32 w260[7] = {0, 0x400001,  0xc00001, 0x500000,  0xf00000,  0xc00001,  0xf00000};
-	TABLE u32 w208[7] = {0,  0x10000, 0x1010000,  0x10001, 0x1010101, 0x1010000, 0x1010101};
-	TABLE u32 w200[7] = {0,        0,         0,  0x20002,   0x40002,         0,   0x40002};
-	TABLE u32 w204[7] = {0,  0x20002,   0x40002,  0x40004,   0x80006,   0x40002,   0x80006};
+	TABLE u32 w260_mb[7] = {0, 0x400001,  0xc00001, 0x500000,  0xf00000,  0xc00001,  0xf00000};
+	TABLE u32 w208_mb[7] = {0,  0x10000, 0x1010000,  0x10001, 0x1010101, 0x1010000, 0x1010101};
+	TABLE u32 w200_mb[7] = {0,        0,         0,  0x20002,   0x40002,         0,   0x40002};
+	TABLE u32 w204_mb[7] = {0,  0x20002,   0x40002,  0x40004,   0x80006,   0x40002,   0x80006};
 
-	TABLE u16 tolud[7]  = {2048, 2048, 4096, 4096, 8192, 4096, 8192};
-	TABLE u16 tom[7]    = {   2,    2,    4,    4,    8,    4,    8};
-	TABLE u16 touud[7]  = { 128,  128,  256,  256,  512,  256,  512};
-	TABLE u32 gbsm[7]   = {1 << 27, 1 << 27, 1 << 28, 1 << 27, 1 << 29, 1 << 28, 1 << 29};
-	TABLE u32 bgsm[7]   = {1 << 27, 1 << 27, 1 << 28, 1 << 27, 1 << 29, 1 << 28, 1 << 29};
-	TABLE u32 tsegmb[7] = {1 << 27, 1 << 27, 1 << 28, 1 << 27, 1 << 29, 1 << 28, 1 << 29};
+	TABLE u16 tolud_mb[7]  = {2048, 2048, 4096, 4096, 8192, 4096, 8192};
+	TABLE u16 tom_mb[7]    = {   2,    2,    4,    4,    8,    4,    8};
+	TABLE u16 touud_mb[7]  = { 128,  128,  256,  256,  512,  256,  512};
+	TABLE u32 gbsm_mb[7]   = {1 << 27, 1 << 27, 1 << 28, 1 << 27, 1 << 29, 1 << 28, 1 << 29};
+	TABLE u32 bgsm_mb[7]   = {1 << 27, 1 << 27, 1 << 28, 1 << 27, 1 << 29, 1 << 28, 1 << 29};
+	TABLE u32 tsegmb_mb[7] = {1 << 27, 1 << 27, 1 << 28, 1 << 27, 1 << 29, 1 << 28, 1 << 29};
 
-	if ((s->dimm_config[0] < 3) && rank_is_populated(s->dimms, 0, 0)) {
+	/* Desktop tables are indexed by dimma_config | (dimmb_config << 2). */
+	TABLE u32 w260_dt[16] = {
+		0x000000, 0x100001, 0x300001, 0x100001,
+		0x400001, 0x500000, 0x700000, 0x500000,
+		0xc00001, 0xd00000, 0xf00000, 0xd00000,
+		0x400001, 0x500000, 0x700000, 0x500000,
+	};
+	TABLE u32 w208_dt[16] = {
+		0x00000000, 0x00000001, 0x00000101, 0x00000001,
+		0x00010000, 0x00010001, 0x00010101, 0x00010001,
+		0x01010000, 0x01010001, 0x01010101, 0x01010001,
+		0x00010000, 0x00010001, 0x00010101, 0x00010001,
+	};
+	TABLE u32 w200_dt[16] = {
+		0x00000000, 0x00020002, 0x00040002, 0x00020002,
+		0x00000000, 0x00020002, 0x00040002, 0x00020002,
+		0x00000000, 0x00020002, 0x00040002, 0x00020002,
+		0x00000000, 0x00020002, 0x00040002, 0x00020002,
+	};
+	TABLE u32 w204_dt[16] = {
+		0x00000000, 0x00020002, 0x00040004, 0x00020002,
+		0x00020002, 0x00040004, 0x00060006, 0x00040004,
+		0x00040002, 0x00060004, 0x00080006, 0x00060004,
+		0x00020002, 0x00040004, 0x00060006, 0x00040004,
+	};
+	TABLE u16 tolud_dt[16] = {
+		2048, 2048, 4096, 2048,
+		2048, 4096, 6144, 4096,
+		4096, 6144, 8192, 6144,
+		2048, 4096, 6144, 4096,
+	};
+	TABLE u16 tom_dt[16] = {
+		2, 2, 4, 2,
+		2, 4, 6, 4,
+		4, 6, 8, 6,
+		2, 4, 6, 4,
+	};
+	TABLE u16 touud_dt[16] = {
+		128, 128, 256, 128,
+		128, 256, 384, 256,
+		256, 384, 512, 384,
+		128, 256, 384, 256,
+	};
+	TABLE u32 gbsm_dt[16] = {
+		1 << 27, 1 << 27,    1 << 28, 1 << 27,
+		1 << 27, 1 << 27, 0x18000000, 1 << 27,
+		1 << 28, 0x18000000, 1 << 29, 0x18000000,
+		1 << 27, 1 << 27, 0x18000000, 1 << 27,
+	};
+	TABLE u32 bgsm_dt[16] = {
+		1 << 27, 1 << 27,    1 << 28, 1 << 27,
+		1 << 27, 1 << 28, 0x18000000, 1 << 28,
+		1 << 28, 0x18000000, 1 << 29, 0x18000000,
+		1 << 27, 1 << 28, 0x18000000, 1 << 28,
+	};
+	TABLE u32 tsegmb_dt[16] = {
+		1 << 27, 1 << 27,    1 << 28, 1 << 27,
+		1 << 27, 1 << 28, 0x18000000, 1 << 28,
+		1 << 28, 0x18000000, 1 << 29, 0x18000000,
+		1 << 27, 1 << 28, 0x18000000, 1 << 28,
+	};
+	const bool sodimm = sdram_is_sodimm(s);
+	const u32 *w260 = sodimm ? w260_mb : w260_dt;
+	const u32 *w208 = sodimm ? w208_mb : w208_dt;
+	const u32 *w200 = sodimm ? w200_mb : w200_dt;
+	const u32 *w204 = sodimm ? w204_mb : w204_dt;
+	const u16 *tolud = sodimm ? tolud_mb : tolud_dt;
+	const u16 *tom = sodimm ? tom_mb : tom_dt;
+	const u16 *touud = sodimm ? touud_mb : touud_dt;
+	const u32 *gbsm = sodimm ? gbsm_mb : gbsm_dt;
+	const u32 *bgsm = sodimm ? bgsm_mb : bgsm_dt;
+	const u32 *tsegmb = sodimm ? tsegmb_mb : tsegmb_dt;
+
+	if (sodimm && (s->dimm_config[0] < 3) && rank_is_populated(s->dimms, 0, 0)) {
 		if (s->dimms[0].sides > 1) {
 			// 2R/NC
 			mchbar_clrsetbits32(C0CKECTRL, 1, 0x300001);
@@ -1525,7 +1771,8 @@ static void sdram_mmap(struct sysinfo *s)
 			mchbar_write32(C0DRB0, 0x00020002);
 			mchbar_write32(C0DRB2, w204[s->dimm_config[0]]);
 		}
-	} else if ((s->dimm_config[0] == 5) && rank_is_populated(s->dimms, 0, 0)) {
+	} else if (sodimm && (s->dimm_config[0] == 5) &&
+		   rank_is_populated(s->dimms, 0, 0)) {
 		mchbar_clrsetbits32(C0CKECTRL, 1, 0x300001);
 		mchbar_write32(C0DRA01, 0x00000101);
 		mchbar_write32(C0DRB0, 0x00040002);
@@ -1601,17 +1848,17 @@ static void sdram_rcompupdate(struct sysinfo *s)
 		;
 }
 
-static void __attribute__((noinline))
-sdram_jedec(struct sysinfo *s, u8 rank, u8 jmode, u16 jval)
+static void __attribute__((noinline)) sdram_jedec(struct sysinfo *s, u8 jedec_rank, u8 jmode,
+						  u16 jval)
 {
 	u32 reg32;
 
 	reg32 = jval << 3;
-	reg32 |= rank * (1 << 27);
+	reg32 |= jedec_rank * (1 << 27);
 	mchbar_clrsetbits8(C0JEDEC, 0x3e, jmode);
 	read32p(reg32);
 	barrier();
-	hpet_udelay(1); // 1us
+	hpet_udelay(2);
 }
 
 static void sdram_zqcl(struct sysinfo *s)
@@ -1626,7 +1873,7 @@ static void sdram_zqcl(struct sysinfo *s)
 
 static void sdram_jedecinit(struct sysinfo *s)
 {
-	u8 r, i, ch;
+	u8 r, i, ch, jedec_rank;
 	u16 reg16, mrs, rttnom;
 	struct jedeclist {
 		char debug[15];
@@ -1659,6 +1906,7 @@ static void sdram_jedecinit(struct sysinfo *s)
 
 	hpet_udelay(200); // 200us
 	reg16 = 0;
+	jedec_rank = 0;
 	FOR_EACH_POPULATED_RANK(s->dimms, ch, r) {
 		for (i = 0; i < 12; i++) {
 			PRINTK_DEBUG("Rank:%d Jedec:%14s...", r, jedec[i].debug);
@@ -1673,9 +1921,10 @@ static void sdram_jedecinit(struct sysinfo *s)
 			default:
 				break;
 			}
-			sdram_jedec(s, r, jedec[i].cmd, reg16);
+			sdram_jedec(s, jedec_rank, jedec[i].cmd, reg16);
 			PRINTK_DEBUG("done\n");
 		}
+		jedec_rank++;
 	}
 }
 
@@ -1736,7 +1985,7 @@ static void sdram_dradrb(struct sysinfo *s)
 		},
 		{
 		 {0xff, 0x01, 0xff, 0xff},
-		 {0xff, 0x03, 0xff, 0x06}
+		 {0xff, 0x03, 0xff, 0xff}
 		}
 	},
 	{
@@ -1811,6 +2060,7 @@ static void sdram_dradrb(struct sysinfo *s)
 static u8 sampledqs(u32 dqshighaddr, u32 strobeaddr, u8 highlow, u8 count)
 {
 	u8 dqsmatches = 1;
+
 	while (count--) {
 		mchbar_clrbits8(C0RSTCTL, 1 << 1);
 		hpet_udelay(1);
@@ -1821,25 +2071,172 @@ static u8 sampledqs(u32 dqshighaddr, u32 strobeaddr, u8 highlow, u8 count)
 		barrier();
 		hpet_udelay(1);
 
-		if (((mchbar_read8(dqshighaddr) & (1 << 6)) >> 6) != highlow) {
+		if (((mchbar_read8(dqshighaddr) & (1 << 6)) >> 6) != highlow)
 			dqsmatches = 0;
-		}
 	}
 
 	return dqsmatches;
 }
 
-static void rcvenclock(u8 *coarse, u8 *medium, u8 lane)
+#define VREF_PATTERN_SIZE 1024
+
+static u8 vref_pattern(u32 addr, bool inverse)
+{
+	u8 pattern_a, pattern_b, pattern;
+	u8 isi_left, isi_total;
+
+	pattern_a = 0xff;
+	pattern_a &= ~((u8)((1 << ((addr >> 13) & 0xf)) >> 1));
+	if (addr & 0x100)
+		pattern_a = ~pattern_a;
+	pattern_b = ~pattern_a;
+
+	isi_left = ((addr >> 11) & 0x3) + 1;
+	isi_total = isi_left + ((addr >> 9) & 0x3) + 1;
+
+	pattern = pattern_a;
+	if ((((addr & 0xff) >> 3) % isi_total) >= isi_left)
+		pattern = pattern_b;
+
+	if (inverse)
+		return ~pattern;
+	return pattern;
+}
+
+static void vref_write_pattern(u32 addr)
+{
+	u16 i;
+
+	for (i = 0; i < VREF_PATTERN_SIZE; i++)
+		write8p(addr + i, vref_pattern(addr + i, true));
+}
+
+static void vref_flush(u32 addr)
+{
+	u16 offset;
+
+	for (offset = 0; offset < 0x2000; offset += 64)
+		clflush((void *)(uintptr_t)(addr + offset));
+}
+
+struct vref_mtrr_save {
+	msr_t base;
+	msr_t mask;
+};
+
+static void vref_temp_cache_enable(u32 addr, struct vref_mtrr_save *save)
+{
+	msr_t base = {0};
+	msr_t mask = {0};
+
+	save->base = rdmsr(MTRR_PHYS_BASE(3));
+	save->mask = rdmsr(MTRR_PHYS_MASK(3));
+
+	base.lo = addr | MTRR_TYPE_WRPROT;
+	mask.lo = (~(0x2000 - 1)) | MTRR_PHYS_MASK_VALID;
+	mask.hi = 0x0f;
+	wrmsr(MTRR_PHYS_BASE(3), base);
+	wrmsr(MTRR_PHYS_MASK(3), mask);
+}
+
+static void vref_temp_cache_disable(const struct vref_mtrr_save *save)
+{
+	wrmsr(MTRR_PHYS_BASE(3), save->base);
+	wrmsr(MTRR_PHYS_MASK(3), save->mask);
+}
+
+static bool vref_read_aligned(u32 addr, u8 vref)
+{
+	u16 retry, i;
+	volatile u8 data;
+	struct vref_mtrr_save save;
+
+	mchbar_clrsetbits8(CSHRMISCCTL1, 0x3f, vref);
+
+	for (retry = 0; retry < 3; retry++) {
+		vref_temp_cache_enable(addr, &save);
+		vref_flush(addr);
+		for (i = 0; i < VREF_PATTERN_SIZE; i++) {
+			data = read8p(addr + i);
+			if (data != vref_pattern(addr + i, true)) {
+				vref_temp_cache_disable(&save);
+				PRINTK_DEBUG(
+					"Vref 0x%02x failed at 0x%08x: wr=0x%02x rd=0x%02x\n",
+					vref, addr + i, vref_pattern(addr + i, true), data);
+				return false;
+			}
+		}
+		vref_temp_cache_disable(&save);
+	}
+
+	return true;
+}
+
+static void update_vref_value(u8 vref_value)
+{
+	mchbar_clrsetbits8(CSHRMISCCTL1, 0x3f, vref_value);
+}
+
+static void sdram_vref_margining(struct sysinfo *s)
+{
+	static const u8 positive[4] = {0x07, 0x0e, 0x15, 0x1c};
+	static const u8 negative[4] = {0x27, 0x2e, 0x35, 0x3c};
+	static const u8 lookup[5][5] = {
+		{0x00, 0x03, 0x04, 0x05, 0x05},
+		{0x23, 0x00, 0x03, 0x04, 0x05},
+		{0x24, 0x23, 0x00, 0x03, 0x04},
+		{0x25, 0x24, 0x23, 0x00, 0x03},
+		{0x25, 0x25, 0x24, 0x23, 0x00},
+	};
+	u8 i, pos_pass = 0, neg_pass = 0;
+	u8 vref_offset = s->spd_type == DDR3 ? 2 : 0;
+	u32 addr = 0;
+
+	mchbar_clrbits16(CSHRMISCCTL1, 1 << 8);
+	vref_write_pattern(addr);
+
+	for (i = 0; i < ARRAY_SIZE(positive); i++) {
+		if (!vref_read_aligned(addr, positive[i]))
+			break;
+		pos_pass++;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(negative); i++) {
+		if (!vref_read_aligned(addr, negative[i]))
+			break;
+		neg_pass++;
+	}
+
+	if (pos_pass == 0 && neg_pass == 0)
+		die("Vref margining failed\n");
+
+	s->vref_value = lookup[neg_pass][pos_pass] + vref_offset;
+	PRINTK_DEBUG("Vref margining pos=%u neg=%u value=0x%02x\n", pos_pass, neg_pass,
+		     s->vref_value);
+}
+
+static bool rcvenclock(u8 *coarse, u8 *medium, u8 lane)
 {
 	if (*medium < 3) {
 		(*medium)++;
 		mchbar_clrsetbits16(C0RCVMISCCTL2, 3 << (lane * 2), *medium << (lane * 2));
-	} else {
-		*medium = 0;
-		(*coarse)++;
-		mchbar_clrsetbits32(C0STATRDCTRL, 0xf << 16, *coarse << 16);
-		mchbar_clrsetbits16(C0RCVMISCCTL2, 3 << (lane * 2), *medium << (lane * 2));
+		return true;
 	}
+
+	*medium = 0;
+	if (*coarse == 0xf)
+		return false;
+
+	(*coarse)++;
+	mchbar_clrsetbits32(C0STATRDCTRL, 0xf << 16, *coarse << 16);
+	mchbar_clrsetbits16(C0RCVMISCCTL2, 3 << (lane * 2), *medium << (lane * 2));
+	return true;
+}
+
+static void rcven_fail(const char *step, u8 lane, u8 coarse, u8 medium, u8 pi)
+{
+	die("RCVEN lane %u failed %s: coarse=%u medium=%u pi=%u\n", lane, step, coarse, medium,
+	    pi);
 }
 
 static void sdram_rcven(struct sysinfo *s)
@@ -1848,6 +2245,7 @@ static void sdram_rcven(struct sysinfo *s)
 	u8 medium, savemedium;
 	u8 pi, savepi;
 	u8 lane;
+	bool lane_failed;
 	u8 lanecoarse[8] = {0};
 	u8 minlanecoarse = 0xff;
 	u8 offset;
@@ -1863,10 +2261,10 @@ static void sdram_rcven(struct sysinfo *s)
 	PRINTK_DEBUG("rcven 0\n");
 	for (lane = 0; lane < maxlane; lane++) {
 		PRINTK_DEBUG("rcven lane %d\n", lane);
-// trylaneagain:
+		lane_failed = false;
 		dqshighaddr = C0MISCCTLy(lane);
 
-		coarse = s->selected_timings.CAS + 1;
+		coarse = s->selected_timings.CAS;
 		pi = 0;
 		medium = 0;
 
@@ -1886,31 +2284,34 @@ static void sdram_rcven(struct sysinfo *s)
 
 		while (sampledqs(dqshighaddr, strobeaddr, 0, 3) == 0) {
 			// printk(BIOS_DEBUG, "coarse=%d medium=%d\n", coarse, medium);
-			rcvenclock(&coarse, &medium, lane);
-			if (coarse > 0xf) {
+			if (!rcvenclock(&coarse, &medium, lane)) {
 				PRINTK_DEBUG("Error: coarse > 0xf\n");
-				// goto trylaneagain;
+				lane_failed = true;
 				break;
 			}
 		}
 		PRINTK_DEBUG("rcven 0.2\n");
+		if (lane_failed)
+			rcven_fail("before DQS-low search", lane, coarse, medium, pi);
 
 		savecoarse = coarse;
 		savemedium = medium;
-		rcvenclock(&coarse, &medium, lane);
+		if (!rcvenclock(&coarse, &medium, lane))
+			rcven_fail("before DQS-high search", lane, coarse, medium, pi);
 
 		while (sampledqs(dqshighaddr, strobeaddr, 1, 3) == 0) {
 			savecoarse = coarse;
 			savemedium = medium;
-			rcvenclock(&coarse, &medium, lane);
-			if (coarse > 0xf) {
+			if (!rcvenclock(&coarse, &medium, lane)) {
 				PRINTK_DEBUG("Error: coarse > 0xf\n");
-				//goto trylaneagain;
+				lane_failed = true;
 				break;
 			}
 		}
 
 		PRINTK_DEBUG("rcven 0.3\n");
+		if (lane_failed)
+			rcven_fail("before PI search", lane, coarse, medium, pi);
 		coarse = savecoarse;
 		medium = savemedium;
 		mchbar_clrsetbits32(C0STATRDCTRL, 0xf << 16, coarse << 16);
@@ -1920,10 +2321,11 @@ static void sdram_rcven(struct sysinfo *s)
 			savepi = pi;
 			pi++;
 			if (pi > s->maxpi) {
-				// if (s->nodll) {
+				if (s->nodll) {
 					pi = savepi = s->maxpi;
 					break;
-				// }
+				}
+				rcven_fail("during PI search", lane, coarse, medium, savepi);
 			}
 			mchbar_clrsetbits8(C0RXRCVyDLL(lane), 0x3f, pi << s->pioffset);
 		}
@@ -1931,24 +2333,23 @@ static void sdram_rcven(struct sysinfo *s)
 
 		pi = savepi;
 		mchbar_clrsetbits8(C0RXRCVyDLL(lane), 0x3f, pi << s->pioffset);
-		rcvenclock(&coarse, &medium, lane);
+		if (!rcvenclock(&coarse, &medium, lane))
+			rcven_fail("after PI search", lane, coarse, medium, pi);
 
-		if (sampledqs(dqshighaddr, strobeaddr, 1, 1) == 0) {
-			PRINTK_DEBUG("Error: DQS not high\n");
-			// goto trylaneagain;
-		}
+		if (sampledqs(dqshighaddr, strobeaddr, 1, 3) == 0)
+			rcven_fail("after centering", lane, coarse, medium, pi);
 		PRINTK_DEBUG("rcven 0.5\n");
 		while (sampledqs(dqshighaddr, strobeaddr, 0, 3) == 0) {
+			if (coarse == 0)
+				rcven_fail("finding final DQS-low edge", lane, coarse, medium,
+					   pi);
 			coarse--;
 			mchbar_clrsetbits32(C0STATRDCTRL, 0xf << 16, coarse << 16);
-			if (coarse == 0) {
-				PRINTK_DEBUG("Error: DQS did not hit 0\n");
-				break;
-			}
 		}
 
 		PRINTK_DEBUG("rcven 0.6\n");
-		rcvenclock(&coarse, &medium, lane);
+		if (!rcvenclock(&coarse, &medium, lane))
+			rcven_fail("at final clock step", lane, coarse, medium, pi);
 		s->pi[lane] = pi;
 		lanecoarse[lane] = coarse;
 	}
@@ -1967,6 +2368,9 @@ static void sdram_rcven(struct sysinfo *s)
 	do {
 		lane--;
 		offset = lanecoarse[lane] - minlanecoarse;
+		if (offset > 3)
+			die("RCVEN lane %u coarse offset too large: offset=%u coarse=%u min=%u\n",
+			    lane, offset, lanecoarse[lane], minlanecoarse);
 		mchbar_clrsetbits16(C0COARSEDLY0, 3 << (lane * 2), offset << (lane * 2));
 	} while (lane != 0);
 
@@ -2139,13 +2543,29 @@ static void sdram_enhancedmode(struct sysinfo *s)
 	mchbar_clrsetbits8(CHDECMISC, 0xfc, reg8 & 0xfc);
 	mchbar_clrbits32(NOACFGBUSCTL, 1 << 31);
 
-	mchbar_write32(HTBONUS0, 0xf);
-	mchbar_setbits8(C0COREBONUS + 4, 1 << 0);
+	if (!s->is_mobile &&
+	    s->selected_timings.fsb_clock == FSB_CLOCK_800MHz &&
+	    s->selected_timings.mem_clock == MEM_CLOCK_667MHz) {
+		mchbar_write32(HTBONUS0, 0x0c);
+	} else {
+		mchbar_write32(HTBONUS0, 0x0f);
+		mchbar_setbits8(C0COREBONUS + 4, 1 << 0);
+	}
 
 	mchbar_clrbits32(HIT3, 7 << 25);
 	mchbar_clrsetbits32(HIT4, 3 << 18, 1 << 18);
 
-	u32 clkcx[2][2][3] = {
+	static const u32 clkcx_dt[2][2][3] = {
+	{
+		{0x00000000, 0x04080102, 0x08010204},	/* FSB = 667, DDR = 667 */
+		{0x02040000, 0x08100102, 0x10010002},	/* FSB = 667, DDR = 800 */
+	},
+	{
+		{0x08000000, 0x10200204, 0x20010208},	/* FSB = 800, DDR = 667 */
+		{0x00000000, 0x0c080302, 0x08010204},	/* FSB = 800, DDR = 800 */
+	}
+	};
+	static const u32 clkcx_mb[2][2][3] = {
 	{
 		{0x00000000, 0x0c080302, 0x08010204},	/* FSB = 667, DDR = 667 */
 		{0x02040000, 0x08100102, 0x00000000},	/* FSB = 667, DDR = 800 */
@@ -2155,6 +2575,7 @@ static void sdram_enhancedmode(struct sysinfo *s)
 		{0x00000000, 0x0c090306, 0x00000000},	/* FSB = 800, DDR = 800 */
 	}
 	};
+	const u32(*clkcx)[2][3] = s->is_mobile ? clkcx_mb : clkcx_dt;
 
 	fsb_freq = s->selected_timings.fsb_clock;
 	ddr_freq = s->selected_timings.mem_clock;
@@ -2166,13 +2587,13 @@ static void sdram_enhancedmode(struct sysinfo *s)
 	mchbar_clrbits8(HIT4, 1 << 1);
 }
 
-static void sdram_periodic_rcomp(void)
+static void sdram_periodic_rcomp(struct sysinfo *s)
 {
-	mchbar_clrbits8(COMPCTRL1, 1 << 1);
-	while ((mchbar_read32(COMPCTRL1) & (1 << 31)) > 0) {
-		;
+	if (s->boot_path != BOOT_PATH_RESET) {
+		mchbar_clrbits8(COMPCTRL1, 1 << 1);
+		do {} while ((mchbar_read32(COMPCTRL1) & (1 << 31)) > 0);
+		mchbar_clrbits16(CSHRMISCCTL, 3 << 12);
 	}
-	mchbar_clrbits16(CSHRMISCCTL, 3 << 12);
 	mchbar_setbits8(CMNDQFIFORST, 1 << 7);
 	mchbar_clrsetbits16(XCOMPDFCTRL, 0x0f, 0x09);
 
@@ -2181,11 +2602,11 @@ static void sdram_periodic_rcomp(void)
 
 static void sdram_new_trd(struct sysinfo *s)
 {
-	u8 pidelay, i, j, k, cc, trd_perphase[5];
+	u8 pidelay, i, cc, trd_perphase[5];
 	u8 bypass, freqgb, trd, reg8, txfifo;
 	u32 reg32, datadelay, tio, rcvendelay, maxrcvendelay;
-	u16 tmclk, thclk, buffertocore, postcalib;
-	static const u8 txfifo_lut[8] = { 0, 7, 6, 5, 2, 1, 4, 3 };
+	u16 buffertocore, postcalib;
+	static const u8 txfifo_lut[8] = {0, 7, 6, 5, 2, 1, 4, 3};
 	static const u16 trd_adjust[2][2][5] = {
 			{
 				{3000, 3000, 0,0,0},
@@ -2197,11 +2618,12 @@ static void sdram_new_trd(struct sysinfo *s)
 			}};
 
 	freqgb = 110;
-	buffertocore = 5000;
+	buffertocore = s->is_mobile ? 5500 : 5000;
 	postcalib = (s->selected_timings.mem_clock == MEM_CLOCK_667MHz) ? 1250 : 500;
-	tmclk = (s->selected_timings.mem_clock == MEM_CLOCK_667MHz) ? 3000 : 2500;
-	tmclk = tmclk * 100 / freqgb;
-	thclk = (s->selected_timings.fsb_clock == FSB_CLOCK_667MHz) ? 6000 : 5000;
+	const u16 raw_tmclk = (s->selected_timings.mem_clock == MEM_CLOCK_667MHz) ? 3000 : 2500;
+	const u16 tmclk = raw_tmclk * 100 / freqgb;
+	const u16 raw_thclk = (s->selected_timings.fsb_clock == FSB_CLOCK_667MHz) ? 6000 : 5000;
+	const u16 thclk = raw_thclk * 100 / freqgb;
 	switch (s->selected_timings.mem_clock) {
 	case MEM_CLOCK_667MHz:
 		if (s->selected_timings.fsb_clock == FSB_CLOCK_667MHz) {
@@ -2241,22 +2663,29 @@ static void sdram_new_trd(struct sysinfo *s)
 	reg8 = (mchbar_read8(CSHRFIFOCTL) & 0x0e) >> 1;
 	txfifo = txfifo_lut[reg8] & 0x07;
 
-	datadelay = tmclk * (2*txfifo + 4*s->coarsectrl + 4*(bypass-1) + 13) / 4
-			+ tio + maxrcvendelay + pidelay + buffertocore + postcalib;
-	if (s->async) {
-		datadelay += tmclk / 2;
-	}
+	datadelay = tmclk * (2 * txfifo + 4 * s->coarsectrl + 4 * (bypass - 1) + 13) / 4 + tio +
+		    maxrcvendelay + pidelay + buffertocore + postcalib;
+	if (s->async)
+		datadelay += raw_tmclk / 2;
 
-	j = (s->selected_timings.mem_clock == MEM_CLOCK_667MHz) ? 0 : 1;
-	k = (s->selected_timings.fsb_clock == FSB_CLOCK_667MHz) ? 0 : 1;
+	const bool ddr_800 = s->selected_timings.mem_clock == MEM_CLOCK_800MHz;
+	const bool fsb_800 = s->selected_timings.fsb_clock == FSB_CLOCK_800MHz;
 
-	if (j == 0 && k == 0) {
-		datadelay -= 3084;
+	if (s->selected_timings.CAS == 5) {
+		if (s->is_mobile) {
+			if (!ddr_800 && !fsb_800)
+				datadelay -= 3084;
+		} else {
+			if (ddr_800 && fsb_800)
+				datadelay -= 2750;
+			else if (!ddr_800 && !fsb_800)
+				datadelay -= 1848;
+		}
 	}
 
 	trd = 0;
 	for (i = 0; i < cc; i++) {
-		reg32 = datadelay - (trd_adjust[k][j][i] * 100 / freqgb);
+		reg32 = datadelay - (trd_adjust[fsb_800][ddr_800][i] * 100 / freqgb);
 		trd_perphase[i] = (u8)(reg32 / thclk) - 2;
 		trd_perphase[i] += 1;
 		if (trd_perphase[i] > trd) {
@@ -2291,10 +2720,11 @@ static void sdram_powersettings(struct sysinfo *s)
 	mchbar_clrsetbits32(HTCLKGTCTL, ~0, 0x20);
 	mchbar_clrbits8(TSMISC, 1 << 0);
 	mchbar_write8(C0WRDPYN, s->selected_timings.CAS - 1 + 0x15);
-	mchbar_clrsetbits16(CLOCKGATINGI, 0x07fc, 0x0040);
+	mchbar_clrsetbits16(CLOCKGATINGI, 0x03fc, 0x0040);
 	mchbar_clrsetbits16(CLOCKGATINGII, 0x0fff, 0x0d00);
 	mchbar_clrbits16(CLOCKGATINGIII, 0x0d80);
-	mchbar_write16(GTDPCGC + 2, 0xffff);
+	if (s->is_mobile)
+		mchbar_write16(GTDPCGC + 2, 0xffff);
 
 	/* Sequencing */
 	mchbar_clrsetbits32(HPWRCTL1, 0x1fffffff, 0x1f643fff);
@@ -2303,12 +2733,12 @@ static void sdram_powersettings(struct sysinfo *s)
 
 	/* Power */
 	mchbar_clrsetbits32(GFXC3C4, 0xffff0003, 0x10100000);
-	mchbar_clrsetbits32(PMDSLFRC, 0x0001bff7, 0x00000078);
+	mchbar_clrsetbits32(PMDSLFRC, 0x0001bff7, s->is_mobile ? 0x7c : 0x78);
 
-	if (s->selected_timings.fsb_clock == FSB_CLOCK_667MHz)
-		mchbar_clrsetbits16(PMMSPMRES, 0x03ff, 0x00c8);
-	else
-		mchbar_clrsetbits16(PMMSPMRES, 0x03ff, 0x0100);
+	u16 pmmspmres = 0;
+	if (s->is_mobile)
+		pmmspmres = s->selected_timings.fsb_clock == FSB_CLOCK_667MHz ? 0xc8 : 0x100;
+	mchbar_clrsetbits16(PMMSPMRES, 0x03ff, pmmspmres);
 
 	j = (s->selected_timings.mem_clock == MEM_CLOCK_667MHz) ? 0 : 1;
 
@@ -2482,6 +2912,21 @@ static void sdram_programdqdqs(struct sysinfo *s)
 		mchbar_clrbits8(CLOCKGATINGI, 3);
 		return;
 	}
+
+	pimdclk = tmaxunmask / mdclk;
+	feature = 0;
+	for (repeat = 0; repeat < 4; repeat++) {
+		reg32 = pimdclk * mdclk + (mdclk * repeat) / 4;
+		if (reg32 >= (dqdqs_delay + tpi) && reg32 <= tmaxunmask) {
+			feature = 1;
+			push = repeat;
+		}
+	}
+	if (!feature) {
+		mchbar_clrbits8(CLOCKGATINGI, 3);
+		return;
+	}
+
 	mchbar_setbits8(CLOCKGATINGI, 3);
 	mchbar_clrsetbits16(CLOCKGATINGIII, 0xf << 12, pimdclk << 12);
 	mchbar_clrsetbits8(CSHWRIOBONUSX, 0x77, push << 4 | push);
@@ -2501,6 +2946,7 @@ void sdram_initialize(int boot_path, const u8 *spd_addresses)
 	memset(&si, 0, sizeof(si));
 
 	si.boot_path = boot_path;
+	si.is_mobile = detect_platform_is_mobile();
 	printk(BIOS_DEBUG, "Boot path: %s\n", boot_str[boot_path]);
 	si.spd_map[0] = spd_addresses[0];
 	si.spd_map[1] = spd_addresses[1];
@@ -2511,6 +2957,7 @@ void sdram_initialize(int boot_path, const u8 *spd_addresses)
 
 	/* Choose Common Frequency */
 	sdram_detect_ram_speed(&si);
+	sdram_update_clock_dependent_vars(&si);
 
 	/* Determine smallest common tRAS, tRP, tRCD, etc */
 	sdram_detect_smallest_params(&si);
@@ -2556,8 +3003,10 @@ void sdram_initialize(int boot_path, const u8 *spd_addresses)
 	mchbar_clrsetbits8(C0IOBUFACTCTL, 0x3f, 0x08);
 	mchbar_setbits8(C0RSTCTL, 1 << 0);
 
-	sdram_rcompupdate(&si);
-	PRINTK_DEBUG("Done RCOMP update\n");
+	if (si.boot_path != BOOT_PATH_RESET) {
+		sdram_rcompupdate(&si);
+		PRINTK_DEBUG("Done RCOMP update\n");
+	}
 
 	mchbar_setbits8(HIT4, 1 << 1);
 
@@ -2584,6 +3033,14 @@ void sdram_initialize(int boot_path, const u8 *spd_addresses)
 	sdram_rcven(&si);
 	PRINTK_DEBUG("Done rcven\n");
 
+	if (!sdram_is_sodimm(&si)) {
+		if (si.boot_path != BOOT_PATH_RESUME) {
+			sdram_vref_margining(&si);
+			PRINTK_DEBUG("Done Vref margining\n");
+		}
+		update_vref_value(si.vref_value);
+	}
+
 	sdram_new_trd(&si);
 	PRINTK_DEBUG("Done tRD\n");
 
@@ -2602,7 +3059,7 @@ void sdram_initialize(int boot_path, const u8 *spd_addresses)
 	sdram_programdqdqs(&si);
 	PRINTK_DEBUG("Done programming dqdqs\n");
 
-	sdram_periodic_rcomp();
+	sdram_periodic_rcomp(&si);
 	PRINTK_DEBUG("Done periodic RCOMP\n");
 
 	/* Set init done */

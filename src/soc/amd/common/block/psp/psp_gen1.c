@@ -7,6 +7,7 @@
 #include <device/pci_def.h>
 #include <cbfs.h>
 #include <region_file.h>
+#include <thread.h>
 #include <timer.h>
 #include <console/console.h>
 #include <amdblocks/psp.h>
@@ -90,12 +91,17 @@ static int wait_initialized(struct pspv1_mbox *mbox)
 
 	stopwatch_init_msecs_expire(&sw, PSP_INIT_TIMEOUT);
 
-	do {
+	while (1) {
 		if (rd_mbox_sts(mbox) & PSPV1_STATUS_INITIALIZED)
-			return 0;
-	} while (!stopwatch_expired(&sw));
+			break;
 
-	return -PSPSTS_INIT_TIMEOUT;
+		if (stopwatch_expired(&sw))
+			return -PSPSTS_INIT_TIMEOUT;
+
+		thread_yield();
+	}
+
+	return 0;
 }
 
 static int wait_command(struct pspv1_mbox *mbox)
@@ -104,17 +110,23 @@ static int wait_command(struct pspv1_mbox *mbox)
 
 	stopwatch_init_msecs_expire(&sw, PSP_CMD_TIMEOUT);
 
-	do {
+	while (1) {
 		if (!rd_mbox_cmd(mbox))
-			return 0;
-	} while (!stopwatch_expired(&sw));
+			break;
 
-	return -PSPSTS_CMD_TIMEOUT;
+		if (stopwatch_expired(&sw))
+			return -PSPSTS_CMD_TIMEOUT;
+
+		thread_yield();
+	}
+
+	return 0;
 }
 
 int send_psp_command(uint32_t command, void *buffer)
 {
 	struct pspv1_mbox *mbox = soc_get_mbox_address();
+	int ret = 0;
 	if (!mbox)
 		return -PSPSTS_NOBASE;
 
@@ -132,19 +144,30 @@ int send_psp_command(uint32_t command, void *buffer)
 	if (wait_command(mbox))
 		return -PSPSTS_CMD_TIMEOUT;
 
+	if (ENV_SMM)
+		psp_set_smm_flag();
+
 	/* set address of command-response buffer and write command register */
 	wr_mbox_cmd_resp(mbox, buffer);
 	wr_mbox_cmd(mbox, command);
 
 	/* PSP clears command register when complete */
-	if (wait_command(mbox))
-		return -PSPSTS_CMD_TIMEOUT;
+	if (wait_command(mbox)) {
+		ret = -PSPSTS_CMD_TIMEOUT;
+		goto out;
+	}
 
 	/* check delivery status */
-	if (rd_mbox_sts(mbox) & (PSPV1_STATUS_ERROR | PSPV1_STATUS_TERMINATED))
-		return -PSPSTS_SEND_ERROR;
+	if (rd_mbox_sts(mbox) & (PSPV1_STATUS_ERROR | PSPV1_STATUS_TERMINATED)) {
+		ret = -PSPSTS_SEND_ERROR;
+		goto out;
+	}
 
-	return 0;
+out:
+	if (ENV_SMM)
+		psp_clear_smm_flag();
+
+	return ret;
 }
 
 /*

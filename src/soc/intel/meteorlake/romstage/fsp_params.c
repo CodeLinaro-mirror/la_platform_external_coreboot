@@ -198,7 +198,7 @@ static void fill_fspm_cpu_params(FSP_M_CONFIG *m_cfg,
 
 static void fill_tme_params(FSP_M_CONFIG *m_cfg)
 {
-	m_cfg->TmeEnable = CONFIG(INTEL_TME) && is_tme_supported();
+	m_cfg->TmeEnable = get_uint_option("intel_tme", CONFIG(INTEL_TME)) && is_tme_supported();
 	if (!m_cfg->TmeEnable || acpi_is_wakeup_s3())
 		return;
 	m_cfg->GenerateNewTmeKey = CONFIG(TME_KEY_REGENERATION_ON_WARM_BOOT) &&
@@ -386,8 +386,8 @@ static void fill_fspm_ibecc_params(FSP_M_CONFIG *m_cfg,
 		const struct soc_intel_meteorlake_config *config)
 {
 	/* In-Band ECC configuration */
-	if (config->ibecc.enable) {
-		m_cfg->Ibecc = config->ibecc.enable;
+	if (get_uint_option("ibecc_enable", config->ibecc.enable)) {
+		m_cfg->Ibecc = true;
 		m_cfg->IbeccParity = config->ibecc.parity_en;
 		m_cfg->IbeccOperationMode = config->ibecc.mode;
 		if (m_cfg->IbeccOperationMode == IBECC_MODE_PER_REGION) {
@@ -515,7 +515,7 @@ void platform_fsp_memory_init_params_cb(FSPM_UPD *mupd, uint32_t version)
 
 	soc_memory_init_params(m_cfg, config);
 
-	if (CONFIG(CHROMEOS_ENABLE_ESOL))
+	if (CONFIG(ENABLE_ESOL))
 		fill_fspm_sign_of_life(m_cfg, arch_upd);
 
 	mainboard_memory_init_params(mupd);

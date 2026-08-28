@@ -9,10 +9,13 @@
 #include <fsp/fsp_debug_event.h>
 #include <fsp/fsp_gop_blt.h>
 #include <fsp/ppi/mp_service_ppi.h>
+#include <intelblocks/aspm.h>
+#include <intelblocks/cfg.h>
 #include <intelblocks/irq.h>
 #include <intelblocks/mp_init.h>
 #include <intelblocks/pmclib.h>
 #include <intelblocks/systemagent.h>
+#include <intelblocks/tcss.h>
 #include <intelblocks/xdci.h>
 #include <intelpch/lockdown.h>
 #include <option.h>
@@ -58,47 +61,6 @@ static const pci_devfn_t gspi_dev[] = {
 	PCI_DEVFN_GSPI1,
 	PCI_DEVFN_GSPI2
 };
-
-/*
- * Chip config parameter PcieRpL1Substates uses (UPD value + 1)
- * because UPD value of 0 for PcieRpL1Substates means disabled for FSP.
- * In order to ensure that mainboard setting does not disable L1 substates
- * incorrectly, chip config parameter values are offset by 1 with 0 meaning
- * use FSP UPD default. get_l1_substate_control() ensures that the right UPD
- * value is set in fsp_params.
- * 0: Use FSP UPD default
- * 1: Disable L1 substates
- * 2: Use L1.1
- * 3: Use L1.2 (FSP UPD default)
- */
-static int get_l1_substate_control(enum L1_substates_control ctl)
-{
-	if (CONFIG(SOC_INTEL_COMPLIANCE_TEST_MODE))
-		ctl = L1_SS_DISABLED;
-	else if (ctl > L1_SS_L1_2 || ctl == L1_SS_FSP_DEFAULT)
-		ctl = L1_SS_L1_2;
-	return ctl - 1;
-}
-
-/*
- * Chip config parameter pcie_rp_aspm uses (UPD value + 1) because
- * a UPD value of 0 for pcie_rp_aspm means disabled. In order to ensure
- * that the mainboard setting does not disable ASPM incorrectly, chip
- * config parameter values are offset by 1 with 0 meaning use FSP UPD default.
- * get_aspm_control() ensures that the right UPD value is set in fsp_params.
- * 0: Use FSP UPD default
- * 1: Disable ASPM
- * 2: L0s only
- * 3: L1 only
- * 4: L0s and L1
- * 5: Auto configuration
- */
-static unsigned int get_aspm_control(enum ASPM_control ctl)
-{
-	if (ctl > ASPM_AUTO || ctl == ASPM_DEFAULT)
-		ctl = ASPM_AUTO;
-	return ctl - 1;
-}
 
 __weak void mainboard_update_soc_chip_config(struct soc_intel_pantherlake_config *config)
 {
@@ -312,6 +274,10 @@ static void fill_fsps_microcode_params(FSP_S_CONFIG *s_cfg,
 	if (!CONFIG(USE_FSP_FEATURE_PROGRAM_ON_APS))
 		return;
 
+	/* SoC specific check to skip re-loading of microcode */
+	if (soc_skip_ucode_update(get_current_microcode_rev(), 0))
+		return;
+
 	/* Locate microcode and pass to FSP-S for 2nd microcode loading */
 	microcode = intel_microcode_find();
 	if (!microcode)
@@ -329,19 +295,33 @@ static void fill_fsps_microcode_params(FSP_S_CONFIG *s_cfg,
 static void fill_fsps_igd_params(FSP_S_CONFIG *s_cfg,
 				 const struct soc_intel_pantherlake_config *config)
 {
-	/* Load VBT before devicetree-specific config. */
-	s_cfg->GraphicsConfigPtr = (uintptr_t)vbt_get();
+	struct soc_intel_common_config *common_config;
+	bool lid_is_open;
 
-	/* Check if IGD is present and fill Graphics init param accordingly */
+	/* Basic Graphics & VBT Configuration */
+	s_cfg->GraphicsConfigPtr = (uintptr_t)vbt_get();
 	s_cfg->PeiGraphicsPeimInit = CONFIG(RUN_FSP_GOP) && is_devfn_enabled(PCI_DEVFN_IGD);
-	s_cfg->LidStatus = CONFIG(VBOOT_LID_SWITCH) ? get_lid_switch() : CONFIG(RUN_FSP_GOP);
 	s_cfg->PavpEnable = CONFIG(PAVP);
+
+	/* Determine LID Status */
+	lid_is_open = CONFIG(VBOOT_LID_SWITCH) ? !!get_lid_switch() : !!CONFIG(RUN_FSP_GOP);
+	s_cfg->LidStatus = lid_is_open;
+
+	/*
+	 * Display Constraints
+	 * Only restrict to a single display if the LID is open and the
+	 * internal panel is in a non-standard (portrait) orientation.
+	 */
+	common_config = chip_get_common_soc_structure();
+	if (common_config && lid_is_open &&
+	    (common_config->panel_orientation != LB_FB_ORIENTATION_NORMAL))
+		s_cfg->MaxActiveDisplays = 1;
 }
 
 static void fill_fsps_tcss_params(FSP_S_CONFIG *s_cfg,
 				  const struct soc_intel_pantherlake_config *config)
 {
-	s_cfg->TcssAuxOri = config->tcss_aux_ori;
+	s_cfg->TcssAuxOri = tcss_get_aux_orientation(config->tcss_ports);
 
 	/* Explicitly clear this field to avoid using defaults */
 	memset(s_cfg->IomTypeCPortPadCfg, 0, sizeof(s_cfg->IomTypeCPortPadCfg));
@@ -558,6 +538,7 @@ static void fill_fsps_cnvi_params(FSP_S_CONFIG *s_cfg,
 	s_cfg->CnviWifiCore = config->cnvi_wifi_core;
 	s_cfg->CnviBtCore = config->cnvi_bt_core;
 	s_cfg->CnviBtAudioOffload = config->cnvi_bt_audio_offload;
+	s_cfg->CnviWwanCoex = config->cnvi_wwan_coex;
 
 	if (!s_cfg->CnviMode && s_cfg->CnviWifiCore) {
 		printk(BIOS_ERR, "CNVi WiFi is enabled without CNVi being enabled\n");
@@ -571,6 +552,10 @@ static void fill_fsps_cnvi_params(FSP_S_CONFIG *s_cfg,
 		printk(BIOS_ERR, "CNVi BT is enabled without CNVi being enabled\n");
 		s_cfg->CnviBtCore = 0;
 		s_cfg->CnviBtAudioOffload = 0;
+	}
+	if (!s_cfg->CnviMode && s_cfg->CnviWwanCoex) {
+		printk(BIOS_ERR, "CNVi WWAN Coex enabled without CNVi being enabled\n");
+		s_cfg->CnviWwanCoex = 0;
 	}
 
 	s_cfg->CnviBtInterface = is_devfn_enabled(PCI_DEVFN_CNVI_BT) ? 2 : 1;
@@ -629,18 +614,23 @@ static void fill_fsps_pcie_params(FSP_S_CONFIG *s_cfg,
 	uint32_t enable_mask = pcie_rp_enable_mask(get_pcie_rp_table());
 
 	for (size_t i = 0; i < CONFIG_MAX_ROOT_PORTS; i++) {
-		const struct pcie_rp_config *rp_cfg = &config->pcie_rp[i];
+		if (CONFIG(SOC_INTEL_COMPLIANCE_TEST_MODE)) {
+			s_cfg->PcieClockGating[i] = 0;
+			s_cfg->PciePowerGating[i] = 0;
+		}
 		if (!(enable_mask & BIT(i)))
 			continue;
-		s_cfg->PcieRpL1Substates[i] =
-			get_l1_substate_control(rp_cfg->PcieRpL1Substates);
+		const struct pcie_rp_config *rp_cfg = &config->pcie_rp[i];
 		s_cfg->PcieRpLtrEnable[i] = !!(rp_cfg->flags & PCIE_RP_LTR);
 		s_cfg->PcieRpAdvancedErrorReporting[i] = !!(rp_cfg->flags & PCIE_RP_AER);
 		s_cfg->PcieRpHotPlug[i] =
 			!!(rp_cfg->flags & PCIE_RP_HOTPLUG) || CONFIG(SOC_INTEL_COMPLIANCE_TEST_MODE);
 		s_cfg->PcieRpClkReqDetect[i] = !!(rp_cfg->flags & PCIE_RP_CLK_REQ_DETECT);
-		if (rp_cfg->pcie_rp_aspm)
-			s_cfg->PcieRpAspm[i] = get_aspm_control(rp_cfg->pcie_rp_aspm);
+		/* PcieRpSlotImplemented defaults to 1 (slot implemented) in FSP; 0: built-in */
+		if (rp_cfg->flags & PCIE_RP_BUILT_IN)
+			s_cfg->PcieRpSlotImplemented[i] = false;
+		s_cfg->PcieRpDetectTimeoutMs[i] = rp_cfg->pcie_rp_detect_timeout_ms;
+		configure_pch_rp_power_management(s_cfg, rp_cfg, i);
 	}
 
 	s_cfg->PcieComplianceTestMode = CONFIG(SOC_INTEL_COMPLIANCE_TEST_MODE);
@@ -748,6 +738,9 @@ static void fill_fsps_ufs_params(FSP_S_CONFIG *s_cfg,
 	/* Setting FSP UPD (1,0) to enable controller 0 */
 	s_cfg->UfsEnable[0] = is_devfn_enabled(PCI_DEVFN_UFS);
 	s_cfg->UfsEnable[1] = 0;
+	s_cfg->UfsInlineEncryption[0] = is_devfn_enabled(PCI_DEVFN_UFS)
+					&& config->ufs_inline_encryption;
+	s_cfg->UfsInlineEncryption[1] = 0;
 #else
 	/* Setting FSP UPD (0,0) to keep both controllers disabled */
 	s_cfg->UfsEnable[0] = 0;

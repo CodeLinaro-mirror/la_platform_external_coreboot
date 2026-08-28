@@ -153,7 +153,7 @@ choice
 	default USE_MAINBOARD_SPECIFIC_OPTION_BACKEND if HAVE_MAINBOARD_SPECIFIC_OPTION_BACKEND
 	default USE_OPTION_TABLE if NVRAMCUI_SECONDARY_PAYLOAD || MAINBOARD_NEEDS_CMOS_OPTIONS
 	default USE_UEFI_VARIABLE_STORE if DRIVERS_EFI_VARIABLE_STORE && \
-		PAYLOAD_EDK2 && SMMSTORE_V2
+		PAYLOAD_EDK2 && SMMSTORE
 
 config OPTION_BACKEND_NONE
 	bool "None"
@@ -174,7 +174,7 @@ config USE_CBFS_FILE_OPTION_BACKEND
 config USE_UEFI_VARIABLE_STORE
 	bool "Use UEFI variable-store in SPI flash as option backend"
 	depends on DRIVERS_EFI_VARIABLE_STORE
-	depends on SMMSTORE_V2
+	depends on SMMSTORE
 	help
 	  Enable this option if coreboot shall read/write options from the
 	  SMMSTORE region within the SPI flash. The region must be formatted
@@ -359,6 +359,25 @@ config USE_QC_BLOBS
 	  Not selecting this option means certain Qualcomm SoCs and related
 	  mainboards cannot be built and will be hidden from the "Mainboards"
 	  section.
+
+config QC_SECURE_BOOT_BLOBS
+	bool "Enable Qualcomm secure/signed blobs for fused SoCs"
+	depends on USE_QC_BLOBS
+	help
+	  This option enables the inclusion of OEM-signed binaries and
+	  secure-world components required for booting fused Qualcomm SoCs.
+
+	  When enabled, the build system will look for signed versions of
+	  QcLib, QC-SEC, and secondary bootloader stages that match the
+	  Root of Trust (RoT) fused into the SoC.
+
+	  Select this if you are building firmware for production hardware
+	  or "fused" development units that enforce OEM signature
+	  verification at the hardware level.
+
+	  Note: Using this option without the correct signing keys or
+	  signed blobs will result in a bricked boot process on fused
+	  hardware.
 
 config COVERAGE
 	bool "Code coverage support"
@@ -799,6 +818,14 @@ config STACK_SIZE
 	default 0x2000 if ARCH_X86
 	default 0x0
 
+config THREAD_STACK_SIZE
+	hex
+	depends on COOP_MULTITASKING
+	default 0x2000
+	help
+	  The stack size for each cooperative thread. This is separate from
+	  the main CPU stack size (STACK_SIZE).
+
 config MAX_CPUS
 	int
 	default 1
@@ -857,7 +884,7 @@ config TIMER_QUEUE
 config COOP_MULTITASKING
 	def_bool n
 	select TIMER_QUEUE
-	depends on ARCH_X86
+	depends on ARCH_X86 || ARCH_ARM64
 	help
 	  Cooperative multitasking allows callbacks to be multiplexed on the
 	  main thread. With this enabled it allows for multiple execution paths
@@ -913,18 +940,6 @@ config MAINBOARD_NEEDS_CMOS_OPTIONS
 config PCI_IO_CFG_EXT
 	bool
 	default n
-
-config IOAPIC
-	bool
-	default y if SMP
-	default n
-
-config IOAPIC_8BIT_ID
-	bool
-	default n
-	depends on IOAPIC
-	help
-	  Select this option if the hardware support 8bit long IOAPIC IDs.
 
 config USE_WATCHDOG_ON_BOOT
 	bool
@@ -1012,6 +1027,13 @@ config SMBIOS_PROVIDED_BY_MOBO
 	bool
 	default n
 
+config SMBIOS_TYPE4_SOCKETED_CPU
+	bool
+	default n
+	help
+	  If enabled the CPU can be replaced and Type 4 advertises upgrade
+	  support.
+
 if GENERATE_SMBIOS_TABLES
 
 config BIOS_VENDOR
@@ -1058,6 +1080,19 @@ config VPD_SMBIOS_VERSION
 	  VPD_RO and override SMBIOS type 0 version. One special
 	  scenario of using this feature is to assign a BIOS version
 	  to a coreboot image without the need to rebuild from source.
+
+config SYSTEM_SMBIOS_MANUFACTURER
+	prompt "SMBIOS System Manufacturer" if !SMBIOS_PROVIDED_BY_MOBO
+	string
+	default MAINBOARD_VENDOR
+	help
+	  Override the default System Manufacturer string stored in SMBIOS
+	  Type 1 (System Information) tables.
+
+	  This string identifies the vendor or manufacturer of the system
+	  (e.g., "Lenovo", "Dell", or your custom board vendor). If left
+	  at default, it uses the vendor specified by the mainboard
+	  configuration.
 
 endif
 
@@ -1448,10 +1483,6 @@ endmenu
 # the end of this file gives the most flexibility.
 
 source "src/lib/Kconfig"
-
-config WARNINGS_ARE_ERRORS
-	bool
-	default y
 
 # The four POWER_BUTTON_DEFAULT_ENABLE, POWER_BUTTON_DEFAULT_DISABLE,
 # POWER_BUTTON_FORCE_ENABLE and POWER_BUTTON_FORCE_DISABLE options are

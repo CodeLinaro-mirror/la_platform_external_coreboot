@@ -35,9 +35,7 @@ Device(SBUS) {
 #include "usb.asl"
 
 /* 0:14.2 - HD Audio */
-#if !CONFIG(SOUTHBRIDGE_AMD_PI_KERN)
 #include "audio.asl"
-#endif
 
 /* 0:14.3 - LPC */
 #include "lpc.asl"
@@ -97,6 +95,12 @@ Name(CRES, ResourceTemplate() {
 }) /* End Name(_SB.PCI0.CRES) */
 
 Method(_CRS, 0) {
+	/* Set highest PCI bus and length */
+	CreateWordField(CRES, ^PSB0._MAX, BMAX)
+	CreateWordField(CRES, ^PSB0._LEN, BLEN)
+	BLEN = CONFIG_ECAM_MMCONF_BUS_NUMBER
+	BMAX = BLEN - 1
+
 	/* DBGO("\\_SB\\PCI0\\_CRS\n") */
 	CreateDWordField(CRES, ^MMIO._BAS, MM1B)
 	CreateDWordField(CRES, ^MMIO._LEN, MM1L)

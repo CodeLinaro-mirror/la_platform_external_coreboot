@@ -5,12 +5,14 @@
 #include <acpi/acpi.h>
 #include <console/console.h>
 #include <device/device.h>
+#include <device/pci.h>
 #include <device/pci_ids.h>
 #include <fsp/util.h>
 #include <gpio.h>
 #include <option.h>
 #include <intelblocks/acpi.h>
 #include <intelblocks/cfg.h>
+#include <intelblocks/cse.h>
 #include <intelblocks/itss.h>
 #include <intelblocks/lpc_lib.h>
 #include <intelblocks/pcie_rp.h>
@@ -309,8 +311,9 @@ void platform_fsp_silicon_init_params_cb(FSPS_UPD *supd)
 	 * all the enabled PCIe root ports, invalid(0x1F) is set for
 	 * disabled PCIe root ports.
 	 */
+	u32 enable_mask = pcie_rp_enable_mask(get_pch_pcie_rp_table());
 	for (i = 0; i < CONFIG_MAX_ROOT_PORTS; i++) {
-		if (config->PcieRpClkReqSupport[i])
+		if (enable_mask & BIT(i))
 			params->PcieRpClkSrcNumber[i] =
 				config->PcieRpClkSrcNumber[i];
 		else
@@ -394,7 +397,7 @@ void platform_fsp_silicon_init_params_cb(FSPS_UPD *supd)
 	 * setting, we set the appropriate PsfUnlock policy in FSP,
 	 * do the changes and then lock it back in coreboot during finalize.
 	 */
-	tconfig->PchSbAccessUnlock = CONFIG(DISABLE_HECI1_AT_PRE_BOOT);
+	tconfig->PchSbAccessUnlock = soc_disable_heci1_at_pre_boot();
 
 	const bool lockdown_by_fsp = get_lockdown_config() == CHIPSET_LOCKDOWN_FSP;
 	tconfig->PchLockDownBiosInterface = lockdown_by_fsp;
@@ -417,7 +420,7 @@ void platform_fsp_silicon_init_params_cb(FSPS_UPD *supd)
 	params->PchPmWolEnableOverride = config->WakeConfigWolEnableOverride;
 	params->PchPmPcieWakeFromDeepSx = config->WakeConfigPcieWakeFromDeepSx;
 	params->PchPmDeepSxPol = config->PmConfigDeepSxPol;
-	config->s0ix_enable = get_uint_option("s0ix_enable", config->s0ix_enable);
+	config->s0ix_enable = cse_get_s0ix_enable_state(config->s0ix_enable);
 	params->PchPmSlpS0Enable = config->s0ix_enable;
 	params->PchPmSlpS3MinAssert = config->PmConfigSlpS3MinAssert;
 	params->PchPmSlpS4MinAssert = config->PmConfigSlpS4MinAssert;
@@ -491,7 +494,18 @@ void platform_fsp_silicon_init_params_cb(FSPS_UPD *supd)
 
 	/* Enable VT-d and X2APIC */
 	if (soc_vtd_enabled()) {
-		params->VtdBaseAddress[0] = GFXVT_BASE_ADDRESS;
+		/*
+		* Probe for no IGD and set VtdBaseAddress accordingly to prevent a
+		* crash in FSP-S.
+		*/
+		const struct device *igd_dev = pcidev_path_on_root(SA_DEVFN_IGD);
+		if (igd_dev && pci_read_config16(igd_dev, PCI_VENDOR_ID) != 0xffff) {
+			printk(BIOS_DEBUG, "iGPU present - GFXVT_BASE_ADDRESS set\n");
+			params->VtdBaseAddress[0] = GFXVT_BASE_ADDRESS;
+		} else {
+			printk(BIOS_DEBUG, "No iGPU - GFXVT_BASE_ADDRESS disabled\n");
+			params->VtdBaseAddress[0] = 0;
+		}
 		params->VtdBaseAddress[1] = VTVC0_BASE_ADDRESS;
 		params->X2ApicOptOut = 0;
 		tconfig->VtdDisable = 0;

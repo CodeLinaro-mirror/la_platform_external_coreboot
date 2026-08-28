@@ -61,15 +61,8 @@ chip soc/intel/alderlake
 	# [6:0] Rx Strobe Delay DLL 2(HS400 Mode), each 125ps, range: 0 - 39.
 	register "common_soc_config.emmc_dll.emmc_rx_strobe_cntl" = "0x01515"
 
-	# SOC Aux orientation override:
-	# This is a bitfield that corresponds to up to 4 TCSS ports.
-	# Bits (0,1) allocated for TCSS Port1 configuration and Bits (2,3)for TCSS Port2.
-	# TcssAuxOri = 0100b
-	# Bit0 set to "0" indicates has retimer on USBC Port0, on the DB.
-	# Bit2 set to "1" indicates no retimer on USBC Port1, on the MB.
-	# Bit1,Bit3 set to "0" indicates Aux lines are not swapped on the
-	# motherboard to USBC connector
-	register "tcss_aux_ori" = "5"
+	register "tcss_ports[0]" = "TCSS_PORT_CC1(OC_SKIP)"
+	register "tcss_ports[1]" = "TCSS_PORT_CC1(OC_SKIP)"
 
 	register "typec_aux_bias_pads[0]" = "{
 		.pad_auxp_dc = GPP_A19,
@@ -280,10 +273,11 @@ chip soc/intel/alderlake
 		end
 		device ref i2c2 on
 			chip drivers/intel/mipi_camera
-				register "acpi_hid" = ""OVTIDB10""
+				register "acpi_hid" = ""OVTI13B1""
 				register "acpi_uid" = "0"
 				register "acpi_name" = ""CAM0""
 				register "chip_name" = ""Ov 13b10 Camera""
+				register "sensor_name" = ""09B13U""
 				register "device_type" = "INTEL_ACPI_CAMERA_SENSOR"
 
 				register "ssdb.lanes_used" = "4"
@@ -517,6 +511,7 @@ chip soc/intel/alderlake
 					chip drivers/usb/acpi
 						register "desc" = ""PCIe Bluetooth""
 						register "type" = "UPC_TYPE_INTERNAL"
+						register "is_intel_bluetooth" = "1"
 						register "reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_D4)"
 						device ref usb2_port8 on
 							probe WIFI WIFI_6_7921
@@ -526,6 +521,7 @@ chip soc/intel/alderlake
 					chip drivers/usb/acpi
 						register "desc" = ""CNVi Bluetooth""
 						register "type" = "UPC_TYPE_INTERNAL"
+						register "is_intel_bluetooth" = "1"
 						register "reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_D4)"
 						device ref usb2_port10 on
 							probe WIFI WIFI_6E

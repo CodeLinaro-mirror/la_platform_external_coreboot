@@ -17,8 +17,6 @@
 _Static_assert(sizeof(struct dramc_param) <= FMAP_SECTION_RW_MRC_CACHE_SIZE,
 	       "sizeof(struct dramc_param) exceeds RW_MRC_CACHE size");
 
-const char *get_dram_geometry_str(u32 ddr_geometry);
-const char *get_dram_type_str(u32 ddr_type);
 
 static const struct ddr_base_info *curr_ddr_info;
 
@@ -45,7 +43,7 @@ static int mt_mem_test(const struct dramc_data *dparam)
 	return 0;
 }
 
-const char *get_dram_geometry_str(u32 ddr_geometry)
+static const char *get_dram_geometry_str(u32 ddr_geometry)
 {
 	const char *s;
 
@@ -76,7 +74,7 @@ const char *get_dram_geometry_str(u32 ddr_geometry)
 	return s;
 }
 
-const char *get_dram_type_str(u32 ddr_type)
+static const char *get_dram_type_str(u32 ddr_type)
 {
 	const char *s;
 
@@ -114,6 +112,10 @@ __weak enum mem_chip_type map_to_lpddr_dram_type(uint16_t lpddr_type)
 static void fill_dram_info(struct mem_chip_info *mc, const struct ddr_base_info *ddr)
 {
 	unsigned int c, r;
+
+	if (ddr->mrr_info.rank_nums > ARRAY_SIZE(ddr->mrr_info.mr8_density))
+		die("rank_nums (%u) exceeds mr8_density array size (%zu)\n",
+		    ddr->mrr_info.rank_nums, ARRAY_SIZE(ddr->mrr_info.mr8_density));
 
 	mc->num_entries = CHANNEL_MAX * ddr->mrr_info.rank_nums;
 	mc->struct_version = MEM_CHIP_STRUCT_VERSION;
@@ -191,22 +193,44 @@ static int run_dram_blob(struct dramc_param *dparam)
 	return 0;
 }
 
+static u16 get_expected_config(void)
+{
+	u16 config = 0;
+
+	if (CONFIG(MEDIATEK_DRAM_DVFS))
+		config |= DRAMC_CONFIG_DVFS;
+
+	if (CONFIG(MEDIATEK_DRAM_HIGH_FREQ))
+		config |= DRAMC_CONFIG_HIGH_FREQ;
+
+	if (CONFIG(MEDIATEK_DRAM_SCRAMBLE))
+		config |= DRAMC_CONFIG_SCRAMBLE;
+
+	return config;
+}
+
 static int dram_run_fast_calibration(struct dramc_param *dparam)
 {
-	const u16 config = CONFIG(MEDIATEK_DRAM_DVFS) ? DRAMC_ENABLE_DVFS : DRAMC_DISABLE_DVFS;
+	/*
+	 * Sync old config_dvfs setting to header.config to support backward
+	 * compatibility for validation.
+	 */
+	if (dparam->dramc_datas.ddr_info.config_dvfs == DRAMC_ENABLE_DVFS)
+		dparam->header.config |= DRAMC_CONFIG_DVFS;
 
-	if (dparam->dramc_datas.ddr_info.config_dvfs != config) {
-		printk(BIOS_WARNING,
+	/* Validate config flags (scramble, DVFS, etc.) except FAST_K */
+	const u16 expected_config = get_expected_config();
+	const u16 mask = (u16)~DRAMC_CONFIG_FAST_K;
+	if ((dparam->header.config & mask) != (expected_config & mask)) {
+		printk(BIOS_INFO,
 		       "DRAM-K: Incompatible config for calibration data from flash "
 		       "(expected: %#x, saved: %#x)\n",
-		       config, dparam->dramc_datas.ddr_info.config_dvfs);
-		return -1;
+		       expected_config & mask, dparam->header.config & mask);
+		return -DRAMC_ERR_RECALIBRATE;
 	}
 
 	printk(BIOS_INFO, "DRAM-K: DRAM calibration data valid pass\n");
 
-	if (CONFIG(MEDIATEK_DRAM_SCRAMBLE))
-		dparam->header.config |= DRAMC_CONFIG_SCRAMBLE;
 	if (CONFIG(MEDIATEK_DRAM_BLOB_FAST_INIT)) {
 		printk(BIOS_INFO, "DRAM-K: Run fast calibration run in blob mode\n");
 
@@ -218,46 +242,41 @@ static int dram_run_fast_calibration(struct dramc_param *dparam)
 		dparam->header.config |= DRAMC_CONFIG_FAST_K;
 
 		if (run_dram_blob(dparam) < 0)
-			return -3;
+			return -DRAMC_ERR_FAST_CALIBRATION;
 	} else {
 		init_dram_by_params(dparam);
 	}
 
 	if (mt_mem_test(&dparam->dramc_datas) < 0)
-		return -4;
+		return -DRAMC_ERR_COMPLEX_RW_MEM_TEST;
 
 	return 0;
 }
 
-static int dram_run_full_calibration(struct dramc_param *dparam)
+static int dram_run_full_calibration(struct dramc_param *dparam,
+				     const struct sdram_info *dram_info)
 {
-	initialize_dramc_param(dparam);
-
-	return run_dram_blob(dparam);
-}
-
-static void mem_init_set_default_config(struct dramc_param *dparam,
-					const struct sdram_info *dram_info)
-{
-	u32 type, geometry;
 	memset(dparam, 0, sizeof(*dparam));
 
-	type = dram_info->ddr_type;
-	geometry = dram_info->ddr_geometry;
+	dparam->dramc_datas.ddr_info.sdram.ddr_type = dram_info->ddr_type;
+	dparam->dramc_datas.ddr_info.sdram.ddr_geometry = dram_info->ddr_geometry;
 
-	dparam->dramc_datas.ddr_info.sdram.ddr_type = type;
+	/* Initialize header version and size */
+	dparam->header.version = DRAMC_PARAM_HEADER_VERSION;
+	dparam->header.size = sizeof(*dparam);
 
-	if (CONFIG(MEDIATEK_DRAM_DVFS))
-		dparam->dramc_datas.ddr_info.config_dvfs = DRAMC_ENABLE_DVFS;
-	if (CONFIG(MEDIATEK_DRAM_SCRAMBLE))
-		dparam->header.config |= DRAMC_CONFIG_SCRAMBLE;
+	dparam->header.config = get_expected_config();
+	/* Sync config_dvfs from header.config for backward compatibility. */
+	dparam->dramc_datas.ddr_info.config_dvfs =
+		(dparam->header.config & DRAMC_CONFIG_DVFS) ?
+		DRAMC_ENABLE_DVFS : DRAMC_DISABLE_DVFS;
 
-	dparam->dramc_datas.ddr_info.sdram.ddr_geometry = geometry;
+	printk(BIOS_INFO, "DRAM-K: config: %#x, ddr_type: %s, ddr_geometry: %s\n",
+	       dparam->header.config,
+	       get_dram_type_str(dram_info->ddr_type),
+	       get_dram_geometry_str(dram_info->ddr_geometry));
 
-	printk(BIOS_INFO, "DRAM-K: ddr_type: %s, config_dvfs: %d, ddr_geometry: %s\n",
-	       get_dram_type_str(type),
-	       dparam->dramc_datas.ddr_info.config_dvfs,
-	       get_dram_geometry_str(geometry));
+	return run_dram_blob(dparam);
 }
 
 static void mt_mem_init_run(struct dramc_param *dparam,
@@ -278,9 +297,14 @@ static void mt_mem_init_run(struct dramc_param *dparam,
 
 		ret = dram_run_fast_calibration(dparam);
 		if (ret != 0) {
-			printk(BIOS_ERR, "DRAM-K: Failed to run fast calibration "
-			       "in %lld msecs, error: %d\n",
-			       stopwatch_duration_msecs(&sw), ret);
+			if (ret == -DRAMC_ERR_RECALIBRATE) {
+				printk(BIOS_INFO, "DRAM-K: Fast calibration cache incompatible, "
+				       "re-calibration needed\n");
+			} else {
+				printk(BIOS_ERR, "DRAM-K: Failed to run fast calibration "
+				       "in %lld msecs, error: %d\n",
+				       stopwatch_duration_msecs(&sw), ret);
+			}
 
 			/* Erase flash data after fast calibration failed */
 			memset(dparam, 0xa5, mrc_cache_size);
@@ -299,10 +323,8 @@ static void mt_mem_init_run(struct dramc_param *dparam,
 
 	/* Run full calibration */
 	printk(BIOS_INFO, "DRAM-K: Running full calibration\n");
-	mem_init_set_default_config(dparam, dram_info);
-
 	stopwatch_init(&sw);
-	int err = dram_run_full_calibration(dparam);
+	int err = dram_run_full_calibration(dparam, dram_info);
 	if (err == 0) {
 		printk(BIOS_INFO, "DRAM-K: Full calibration passed in %lld msecs\n",
 		       stopwatch_duration_msecs(&sw));

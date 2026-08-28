@@ -50,11 +50,9 @@ chip soc/intel/tigerlake
 		end
 		device ref tbt_pcie_rp0	on  end
 		device ref gna		on  end
-		device ref crashlog	on  end
+		device ref crashlog	off end
 		device ref north_xhci	on
 			register "UsbTcPortEn"			= "1"
-			register "TcssXhciEn"			= "1"
-			register "TcssAuxOri"			= "0"
 			chip drivers/usb/acpi
 				device ref tcss_root_hub on
 					chip drivers/usb/acpi
@@ -137,7 +135,27 @@ chip soc/intel/tigerlake
 						register "desc"			= ""USB 2.0 Hub""
 						register "type"			= "UPC_TYPE_HUB"
 						register "group"		= "ACPI_PLD_GROUP(0, 4)"
-						device ref usb2_port6 on end
+						device ref usb2_port6 on
+							chip drivers/usb/hub
+								register "name"		= ""Genesys Logic USB2.0 Hub""
+								register "desc"		= ""USB 2.0 Hub""
+								register "port_count"	= "4"
+								device usb 0.0 on
+									chip drivers/usb/acpi
+										register "desc"		= ""MicroSD Card Reader""
+										register "type"		= "UPC_TYPE_INTERNAL"
+										register "group"	= "ACPI_PLD_GROUP(0, 4)"
+										device usb 2.0 on end
+									end
+									chip drivers/usb/acpi
+										register "desc"		= ""Right USB 2.0 Type-A""
+										register "type"		= "UPC_TYPE_A"
+										register "group"	= "ACPI_PLD_GROUP(0, 4)"
+										device usb 2.2 on end
+									end
+								end
+							end
+						end
 					end
 					chip drivers/usb/acpi
 						register "desc"			= ""Internal Bluetooth""
@@ -203,10 +221,6 @@ chip soc/intel/tigerlake
 		end
 		device ref gspi1	on  end
 		device ref pch_espi	on
-			register "gen1_dec"			= "0x00040069"
-			register "gen2_dec"			= "0x00fc0201"
-			register "gen3_dec"			= "0x000c0081"
-
 			chip drivers/pc80/tpm
 				device pnp 0c31.0 on end
 			end
@@ -247,7 +261,7 @@ chip soc/intel/tigerlake
 			end
 		end
 		device ref hda		on
-			subsystemid 0x10ec 0x1200
+			subsystemid 0x2145 0x0006 # ALC256 internal speaker
 			register "PchHdaAudioLinkHdaEnable"	= "1"
 		end
 		device ref smbus	on  end

@@ -1,11 +1,19 @@
 /* SPDX-License-Identifier: GPL-2.0-only OR MIT */
 
+#include <baseboard/gpio.h>
+#include <baseboard/panel.h>
+#include <baseboard/storage.h>
+#include <boot/coreboot_tables.h>
 #include <bootmode.h>
+#include <commonlib/coreboot_tables.h>
+#include <commonlib/helpers.h>
+#include <commonlib/mipi/cmd.h>
 #include <device/device.h>
 #include <device/mmio.h>
 #include <fw_config.h>
 #include <gpio.h>
 #include <soc/bl31.h>
+#include <soc/cpu_id.h>
 #include <soc/display.h>
 #include <soc/dpm_v2.h>
 #include <soc/i2c.h>
@@ -15,10 +23,7 @@
 #include <soc/spm_common.h>
 #include <soc/storage.h>
 #include <soc/usb.h>
-
-#include "gpio.h"
-#include "panel.h"
-#include "storage.h"
+#include <vendorcode/google/chromeos/chromeos.h>
 
 #define AFE_SE_SECURE_CON1	(AUDIO_BASE + 0x5634)
 
@@ -103,6 +108,13 @@ static void power_on_fpmcu(void)
 	gpio_output(GPIO_FP_RST_1V8_S3_L, 1);
 }
 
+void mainboard_prepare_cr50_reset(void)
+{
+	printk(BIOS_INFO, "%s: Powering MIPI panel off\n", __func__);
+	if (mtk_mipi_panel_poweroff() < 0)
+		printk(BIOS_ERR, "%s: Failed to power off MIPI panel\n", __func__);
+}
+
 enum mtk_storage_type mainboard_get_storage_type(void)
 {
 	uint32_t index = storage_id();
@@ -145,7 +157,7 @@ static void mainboard_init(struct device *dev)
 		register_reset_to_bl31(GPIO_AP_EC_WARM_RST_REQ.id, true);
 
 	if (display_init_required()) {
-		if (mtk_display_init() < 0)
+		if (mtk_display_init(NULL) < 0)
 			printk(BIOS_ERR, "%s: Failed to init display\n", __func__);
 	} else {
 		printk(BIOS_INFO, "%s: Skipping display init; disabling secure mode\n",
@@ -166,3 +178,37 @@ struct chip_operations mainboard_ops = {
 	.name = CONFIG_MAINBOARD_PART_NUMBER,
 	.enable_dev = mainboard_enable,
 };
+
+void lb_board(struct lb_header *header)
+{
+	const struct panel_serializable_data *mipi_data = mtk_get_mipi_panel_data();
+
+	if (!mipi_data)
+		return;
+
+	size_t cmd_len = mipi_panel_get_commands_len(mipi_data->poweroff);
+
+	if (!cmd_len)
+		return;
+
+	struct lb_panel_poweroff *panel_poweroff =
+		(struct lb_panel_poweroff *)lb_new_record(header);
+	panel_poweroff->tag = LB_TAG_PANEL_POWEROFF;
+	panel_poweroff->size = ALIGN_UP(sizeof(*panel_poweroff) + cmd_len,
+					LB_ENTRY_ALIGN);
+	memcpy(panel_poweroff->cmd, mipi_data->poweroff, cmd_len);
+}
+
+void fw_config_get_mainboard_override(uint64_t *fw_config)
+{
+	/* Handle unprovisioned fw_config. */
+	if (*fw_config == UNDEFINED_FW_CONFIG)
+		*fw_config = 0;
+
+	uint64_t fw_config_mt8189r = FW_CONFIG_VALUE(MT8189R, FALSE);
+	if (get_cpu_segment_id() == MTK_CPU_SEG_ID_MT8189R)
+		fw_config_mt8189r = FW_CONFIG_VALUE(MT8189R, TRUE);
+
+	printk(BIOS_INFO, "Overriding fw_config MT8189R with %llu\n", fw_config_mt8189r);
+	fw_config_value_set_field(fw_config, FW_CONFIG_FIELD(MT8189R), fw_config_mt8189r);
+}

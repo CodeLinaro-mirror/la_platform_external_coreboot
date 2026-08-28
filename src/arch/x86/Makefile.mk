@@ -4,6 +4,12 @@ ifeq ($(CONFIG_POSTCAR_STAGE),y)
 $(eval $(call init_standard_toolchain,postcar))
 endif
 
+ifeq ($(CONFIG_ARCH_X86),y)
+ifneq ($(CONFIG_NO_SMM),y)
+$(eval $(call init_standard_toolchain,smm))
+endif
+endif
+
 ################################################################################
 # i386 specific tools
 NVRAMTOOL:=$(objutil)/nvramtool/nvramtool
@@ -76,6 +82,7 @@ bootblock-y += id.S
 bootblock-$(CONFIG_HAVE_CF9_RESET) += cf9_reset.c
 bootblock-y += bootblock.ld
 bootblock-y += car.ld
+bootblock-$(CONFIG_ASYNC_FILE_LOADING_CACHE) += region.c
 
 $(call src-to-obj,bootblock,$(dir)/id.S): $(obj)/build.h
 
@@ -164,14 +171,12 @@ romstage-$(CONFIG_ARCH_ROMSTAGE_X86_32) += thread_switch_32.S
 romstage-$(CONFIG_ARCH_ROMSTAGE_X86_64) += thread_switch_64.S
 endif # CONFIG_COOP_MULTITASKING
 romstage-y += car.ld
+romstage-$(CONFIG_ASYNC_FILE_LOADING_CACHE) += region.c
 
 romstage-srcs += $(wildcard $(src)/mainboard/$(MAINBOARDDIR)/romstage.c)
 romstage-libs ?=
 
 $(eval $(call link_stage,romstage))
-
-# Compiling crt0 with -g seems to trigger https://sourceware.org/bugzilla/show_bug.cgi?id=6428
-romstage-S-ccopts += -g0
 
 endif # CONFIG_ARCH_ROMSTAGE_X86_32 / CONFIG_ARCH_ROMSTAGE_X86_64
 
@@ -224,6 +229,10 @@ $(CONFIG_CBFS_PREFIX)/postcar-compression := none
 
 ifeq ($(CONFIG_ARCH_RAMSTAGE_X86_32)$(CONFIG_ARCH_RAMSTAGE_X86_64),y)
 
+# not adding a check-ramstage-overlap-regions here because x86 ramstage can automatically
+# relocate itself to a free area (its build as a rmodule). Therefore no ramstage segments can
+# overlap with other executables in RAM.
+
 ramstage-y += acpi.c
 ramstage-$(CONFIG_HAVE_ACPI_RESUME) += acpi_s3.c
 ramstage-$(CONFIG_ACPI_BERT) += acpi_bert_storage.c
@@ -258,6 +267,7 @@ endif # CONFIG_COOP_MULTITASKING
 ramstage-$(CONFIG_COLLECT_TIMESTAMPS_TSC) += timestamp.c
 ramstage-$(CONFIG_HAVE_ACPI_RESUME) += wakeup.S
 ramstage-$(CONFIG_HAVE_CF9_RESET) += cf9_reset.c
+ramstage-$(CONFIG_ASYNC_FILE_LOADING_CACHE) += region.c
 
 rmodules_x86_32-y += memcpy.c
 rmodules_x86_32-y += memmove_32.c
@@ -306,6 +316,7 @@ smm-$(CONFIG_ARCH_RAMSTAGE_X86_64) += memmove_64.S
 smm-y += memset.c
 smm-$(CONFIG_X86_TOP4G_BOOTMEDIA_MAP) += mmap_boot.c
 smm-$(CONFIG_DEBUG_NULL_DEREF_BREAKPOINTS_IN_ALL_STAGES) += null_breakpoint.c
+smm-$(CONFIG_HAVE_CF9_RESET) += cf9_reset.c
 
 smm-srcs += $(wildcard src/mainboard/$(MAINBOARDDIR)/smihandler.c)
 

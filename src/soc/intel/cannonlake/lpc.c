@@ -4,7 +4,6 @@
 #include <device/pci.h>
 #include <pc80/isa-dma.h>
 #include <pc80/i8259.h>
-#include <device/pci_ops.h>
 #include <arch/ioapic.h>
 #include <intelblocks/itss.h>
 #include <intelblocks/lpc_lib.h>
@@ -45,8 +44,11 @@ void lpc_soc_init(struct device *dev)
 	/* Interrupt configuration */
 	pch_enable_ioapic();
 	pch_pirq_init();
-	setup_i8259();
-	i8259_configure_irq_trigger(9, 1);
+
+	if (!CONFIG(NO_PCAT_8259)) {
+		setup_i8259();
+		i8259_configure_irq_trigger(9, 1);
+	}
 }
 
 #endif

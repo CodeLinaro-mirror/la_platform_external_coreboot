@@ -31,12 +31,6 @@ config CHROMEOS_RAMOOPS_RAM_SIZE
 	default 0x00100000
 	depends on CHROMEOS_RAMOOPS
 
-config HAVE_REGULATORY_DOMAIN
-	bool "Add regulatory domain methods"
-	default n
-	help
-	 This option is needed to add ACPI regulatory domain methods
-
 config CHROMEOS_DISABLE_PLATFORM_HIERARCHY_ON_RESUME
 	bool
 	default y
@@ -103,7 +97,7 @@ config CHROMEBOOK_PLUS_LOGO_PATH
 	default "3rdparty/blobs/mainboard/\$(MAINBOARDDIR)/logo.bmp"
 
 config CHROMEOS_ENABLE_ESOL
-	def_bool FSP_UGOP_EARLY_SIGN_OF_LIFE || MAINBOARD_HAS_EARLY_LIBGFXINIT
+	def_bool ENABLE_ESOL
 	help
 	  Early sign-of-life (eSOL) provides an early boot notification during
 	  critical firmware updates on Chrome OS devices, particularly for

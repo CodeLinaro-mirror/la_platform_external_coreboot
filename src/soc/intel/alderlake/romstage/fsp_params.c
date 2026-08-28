@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <console/console.h>
+#include <device/pci.h>
 #include <cpu/x86/msr.h>
 #include <cpu/intel/common/common.h>
 #include <cpu/intel/cpu_ids.h>
@@ -152,9 +153,19 @@ static void fill_fspm_igd_params(FSP_M_CONFIG *m_cfg,
 		[DDI_PORT_3] = {&m_cfg->DdiPort3Ddc, &m_cfg->DdiPort3Hpd},
 		[DDI_PORT_4] = {&m_cfg->DdiPort4Ddc, &m_cfg->DdiPort4Hpd},
 	};
-	m_cfg->InternalGfx = get_uint_option("igd_enabled", !CONFIG(SOC_INTEL_DISABLE_IGD)) && is_devfn_enabled(SA_DEVFN_IGD);
-	if (m_cfg->InternalGfx) {
+
+	bool igd_enabled = get_uint_option("igd_enabled", !CONFIG(SOC_INTEL_DISABLE_IGD))
+					   && is_devfn_enabled(SA_DEVFN_IGD);
+
+	/* Probe for no IGD and disable InternalGfx to prevent a crash in FSP-M. */
+	if (igd_enabled && pci_read_config16(SA_DEV_IGD, PCI_VENDOR_ID) == 0xffff) {
+		printk(BIOS_ERR, "igd_enabled is set, but IGD is not present. Disabling IGD.\n");
+		igd_enabled = false;
+	}
+
+	if (igd_enabled) {
 		/* IGD is enabled, set IGD stolen size to 60MB. */
+		m_cfg->InternalGfx = 1;
 		m_cfg->IgdDvmt50PreAlloc = get_uint_option("igd_dvmt_prealloc", IGD_SM_60MB);
 		m_cfg->ApertureSize = get_uint_option("igd_aperture_size", IGD_AP_SZ_256MB);
 		/* DP port config */
@@ -168,6 +179,7 @@ static void fill_fspm_igd_params(FSP_M_CONFIG *m_cfg,
 		}
 	} else {
 		/* IGD is disabled, skip IGD init in FSP. */
+		m_cfg->InternalGfx = 0;
 		m_cfg->IgdDvmt50PreAlloc = 0;
 		/* DP port config */
 		m_cfg->DdiPortAConfig = 0;
@@ -214,7 +226,7 @@ static void fill_fspm_security_params(FSP_M_CONFIG *m_cfg,
 {
 	/* Disable BIOS Guard */
 	m_cfg->BiosGuard = 0;
-	m_cfg->TmeEnable = CONFIG(INTEL_TME) && is_tme_supported();
+	m_cfg->TmeEnable = get_uint_option("intel_tme", CONFIG(INTEL_TME)) && is_tme_supported();
 }
 
 static void fill_fspm_uart_params(FSP_M_CONFIG *m_cfg,
@@ -393,8 +405,8 @@ static void fill_fspm_ibecc_params(FSP_M_CONFIG *m_cfg,
 		const struct soc_intel_alderlake_config *config)
 {
 	/* In-Band ECC configuration */
-	if (config->ibecc.enable) {
-		m_cfg->Ibecc = config->ibecc.enable;
+	if (get_uint_option("ibecc_enable", config->ibecc.enable)) {
+		m_cfg->Ibecc = true;
 		m_cfg->IbeccOperationMode = config->ibecc.mode;
 		if (m_cfg->IbeccOperationMode == IBECC_MODE_PER_REGION) {
 			FSP_ARRAY_LOAD(m_cfg->IbeccProtectedRangeEnable,
@@ -510,7 +522,7 @@ void platform_fsp_memory_init_params_cb(FSPM_UPD *mupd, uint32_t version)
 		}
 	}
 
-	if (CONFIG(CHROMEOS_ENABLE_ESOL))
+	if (CONFIG(ENABLE_ESOL))
 		fill_fspm_sign_of_life(m_cfg, arch_upd);
 
 	config = config_of_soc();

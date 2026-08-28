@@ -262,7 +262,7 @@ chip soc/intel/cannonlake
 		end
 		device ref xhci		on
 			chip drivers/usb/acpi
-				device usb 0.0 on
+				device ref xhci_root_hub on
 					chip drivers/usb/acpi
 						register "desc" = ""USB2 Type-A Front Left""
 						register "type" = "UPC_TYPE_A"
@@ -381,7 +381,7 @@ chip soc/intel/cannonlake
 				register "wake" = "GPE0_DW1_07" # GPP_C7
 				register "device_index" = "0"
 				register "enable_aspm_l1_2" = "1"
-				device ref system_agent on end
+				device pci 00.0 on end
 			end
 			register "PcieRpSlotImplemented[6]" = "true"
 		end

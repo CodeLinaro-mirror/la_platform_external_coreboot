@@ -168,20 +168,70 @@ static const struct pad_config audio_disable_pads[] = {
 	PAD_NC(GPP_D17, NONE),
 };
 
+/*
+ * NOTE: The PCIe slot power PADs are pulled high by default on Fatcat. Since
+ * these PADs default to GPI configuration, slot power is enabled during early
+ * boot. Also, PERST# PADs are logically ANDed with PLTRST#. This ensures that
+ * PLTRST# de-assertion at the slot occurs after PCIe slot power stabilization,
+ * maintaining proper PCIe power-on sequences.
+ *
+ * If slot power must be disabled at boot, PERST# de-assertion must occur after
+ * power restoration and satisfy PCIe link training timing requirements.
+ * Additionally, the slot power PADs are recommended to be reworked to pull low
+ *  to avoid a power glitch. The suggested power sequence is:
+ *
+ *  Step 1 (romstage): ClkReq PAD off; PERST# asserted; power off
+ *  Step 2 (ramstage at BS_PRE_DEVICE exit): Power on; ClkReq PAD on (if used)
+ *  Step 3 (ramstage at BS_DEV_INIT_CHIPS entry): PERST# de-asserted
+ */
+
+/* x1 slot power sequence: 1. no clkreq; PERST=asserted; power=off */
+static const struct pad_config pre_mem_x1slot_pads[] = {
+	/* GPP_C11:     CLKREQ2_X1_GEN4_DT_CEM_SLOT_N */
+	PAD_CFG_GPI(GPP_C11, NONE, DEEP),
+	/* GPP_D19:     X1_DT_PCIE_RST_N */
+	PAD_CFG_GPO(GPP_D19, 0, PLTRST),
+	/* GPP_A08:     X1_PCIE_SLOT_PWR_EN */
+	PAD_CFG_GPO(GPP_A08, 0, PLTRST),
+};
+
+/* x1 slot CBI + x1 slot power sequence: 2. power=on */
 static const struct pad_config x1slot_pads[] = {
 	/* GPP_A08:     X1_PCIE_SLOT_PWR_EN */
 	PAD_CFG_GPO(GPP_A08, 1, PLTRST),
 	/* GPP_D19:     X1_DT_PCIE_RST_N */
-	PAD_CFG_GPO(GPP_D19, 1, PLTRST),
+	PAD_CFG_GPO(GPP_D19, 0, PLTRST),
 	/* GPP_B25:     X1_SLOT_WAKE_N */
 	PAD_CFG_GPI_SCI_LOW(GPP_B25, NONE, DEEP, LEVEL),
 };
 
+/*
+ * x1 slot power sequence: 3. PERST# = de-assert;
+ */
+static const struct pad_config post_x1slot_pads[] = {
+	/* GPP_D19:     X1_DT_PCIE_RST_N */
+	PAD_CFG_GPO(GPP_D19, 1, PLTRST),
+};
+
+static const struct pad_config x1slot_clkreq_pads[] = {
+	/* x1 slot power sequence: 3a. Clkreq = enable for AIC with clkreq support */
+	/* GPP_C11:     CLKREQ2_X1_GEN4_DT_CEM_SLOT_N */
+	PAD_CFG_NF(GPP_C11, NONE, DEEP, NF1),
+};
+
+static const struct pad_config x1slot_prsnt_pads[] = {
+	/* x1 slot power sequence: 3b. clkreq = GPI or NC for AIC using PRSNT2# */
+	/* GPP_C11:     for PRSNT2_X1_GEN4_DT_CEM_SLOT_N */
+	PAD_CFG_GPI(GPP_C11, NONE, DEEP),
+};
+
 static const struct pad_config x1slot_disable_pads[] = {
 	/* GPP_A08:     X1_PCIE_SLOT_PWR_EN */
-	PAD_CFG_GPO(GPP_A08, 0, PLTRST),
+	PAD_CFG_GPO(GPP_A08, 1, PLTRST),
 	/* GPP_D19:     X1_DT_PCIE_RST_N */
 	PAD_NC(GPP_D19, NONE),
+	/* GPP_C11:     CLKREQ2_X1_GEN4_DT_CEM_SLOT_N */
+	PAD_NC(GPP_C11, NONE),
 	/* GPP_B25:     X1_SLOT_WAKE_N */
 	PAD_NC(GPP_B25, NONE)
 };
@@ -237,12 +287,10 @@ static const struct pad_config wwan_disable_pads[] = {
 /* Gen4 NVME: at the top M.2 slot */
 static const struct pad_config pre_mem_gen4_ssd_pwr_pads[] = {
 	/* GPP_B10:     GEN4_SSD_PWREN */
-	PAD_CFG_GPO(GPP_B10, 0, PLTRST),
+	PAD_CFG_GPO(GPP_B10, 1, PLTRST),
 };
 
 static const struct pad_config gen4_ssd_pads[] = {
-	/* GPP_B10:     GEN4_SSD_PWREN */
-	PAD_CFG_GPO(GPP_B10, 1, PLTRST),
 	/* GPP_B09:     M2_GEN4_SSD_RESET_N */
 	PAD_CFG_GPO(GPP_B09, 1, PLTRST),
 };
@@ -250,7 +298,7 @@ static const struct pad_config gen4_ssd_pads[] = {
 /* Gen5 NVME: at the bottom M.2 slot */
 static const struct pad_config pre_mem_gen5_ssd_pwr_pads[] = {
 	/* GPP_B16:     GEN5_SSD_PWREN */
-	PAD_CFG_GPO(GPP_B16, 0, PLTRST),
+	PAD_CFG_GPO(GPP_B16, 1, PLTRST),
 };
 
 static const struct pad_config gen5_ssd_pads[] = {
@@ -567,14 +615,8 @@ void fw_config_configure_pre_mem_gpio(void)
 	if (!fw_config_probe(FW_CONFIG(CELLULAR, CELLULAR_ABSENT)))
 		GPIO_CONFIGURE_PADS(pre_mem_wwan_pwr_seq1_pads);
 
-	if (fw_config_probe(FW_CONFIG(STORAGE, STORAGE_NVME_GEN4))) {
-		GPIO_CONFIGURE_PADS(pre_mem_gen4_ssd_pwr_pads);
-	} else if (fw_config_probe(FW_CONFIG(STORAGE, STORAGE_NVME_GEN5))) {
-		GPIO_CONFIGURE_PADS(pre_mem_gen5_ssd_pwr_pads);
-	} else if (fw_config_probe(FW_CONFIG(STORAGE, STORAGE_UNKNOWN))) {
-		GPIO_CONFIGURE_PADS(pre_mem_gen4_ssd_pwr_pads);
-		GPIO_CONFIGURE_PADS(pre_mem_gen5_ssd_pwr_pads);
-	}
+	if (!fw_config_probe(FW_CONFIG(SD, SD_NONE)))
+		GPIO_CONFIGURE_PADS(pre_mem_x1slot_pads);
 
 	/*
 	 * NOTE: We place WWAN sequence 2 here. According to the WWAN FIBOCOM
@@ -592,6 +634,14 @@ void fw_config_configure_pre_mem_gpio(void)
 	if (fw_config_probe(FW_CONFIG(FP, FP_PRESENT)))
 		GPIO_CONFIGURE_PADS(pre_mem_fp_enable_pads);
 
+	if (fw_config_probe(FW_CONFIG(STORAGE, STORAGE_NVME_GEN4))) {
+		GPIO_CONFIGURE_PADS(pre_mem_gen4_ssd_pwr_pads);
+	} else if (fw_config_probe(FW_CONFIG(STORAGE, STORAGE_NVME_GEN5))) {
+		GPIO_CONFIGURE_PADS(pre_mem_gen5_ssd_pwr_pads);
+	} else if (fw_config_probe(FW_CONFIG(STORAGE, STORAGE_UNKNOWN))) {
+		GPIO_CONFIGURE_PADS(pre_mem_gen4_ssd_pwr_pads);
+		GPIO_CONFIGURE_PADS(pre_mem_gen5_ssd_pwr_pads);
+	}
 }
 
 void fw_config_gpio_padbased_override(struct pad_config *padbased_table)
@@ -654,10 +704,15 @@ void fw_config_gpio_padbased_override(struct pad_config *padbased_table)
 		GPIO_PADBASED_OVERRIDE(padbased_table, wwan_disable_pads);
 	}
 
-	if (fw_config_probe(FW_CONFIG(SD, SD_NONE)))
-		GPIO_PADBASED_OVERRIDE(padbased_table, x1slot_disable_pads);
-	else
+	if (fw_config_probe(FW_CONFIG(SD, SD_GENSYS))) {
 		GPIO_PADBASED_OVERRIDE(padbased_table, x1slot_pads);
+		GPIO_PADBASED_OVERRIDE(padbased_table, x1slot_prsnt_pads);
+	} else if (fw_config_probe(FW_CONFIG(SD, SD_BAYHUB))) {
+		GPIO_PADBASED_OVERRIDE(padbased_table, x1slot_pads);
+		GPIO_PADBASED_OVERRIDE(padbased_table, x1slot_clkreq_pads);
+	} else {
+		GPIO_PADBASED_OVERRIDE(padbased_table, x1slot_disable_pads);
+	}
 
 	if (fw_config_probe(FW_CONFIG(TOUCHPAD, TOUCHPAD_LPSS_I2C))) {
 		GPIO_PADBASED_OVERRIDE(padbased_table, touchpad_lpss_i2c_enable_pads);
@@ -669,15 +724,18 @@ void fw_config_gpio_padbased_override(struct pad_config *padbased_table)
 		GPIO_PADBASED_OVERRIDE(padbased_table, touchpad_i2c_disable_pads);
 	}
 
-	if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_LPSS_I2C))) {
+	if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_LPSS_I2C)) ||
+		fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_LPSS_I2C_ELAN_REX))) {
 		GPIO_PADBASED_OVERRIDE(padbased_table, touchscreen_lpss_i2c_enable_pads);
-	} else if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_I2C))) {
+	} else if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_I2C)) ||
+		fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_I2C_ELAN_REX))) {
 		GPIO_PADBASED_OVERRIDE(padbased_table, touchscreen_thc_i2c_enable_pads);
 		if (config->thc_wake_on_touch[0])
 			GPIO_PADBASED_OVERRIDE(padbased_table, thc0_enable_wake);
 	} else if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_GSPI))) {
 		GPIO_PADBASED_OVERRIDE(padbased_table, touchscreen_gspi_enable_pads);
-	} else if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI))) {
+	} else if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI)) ||
+		fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI_ELAN_REX))) {
 		GPIO_PADBASED_OVERRIDE(padbased_table, touchscreen_thc_spi_enable_pads);
 		if (config->thc_wake_on_touch[0])
 			GPIO_PADBASED_OVERRIDE(padbased_table, thc0_enable_wake);
@@ -708,11 +766,18 @@ void fw_config_gpio_padbased_override(struct pad_config *padbased_table)
 	 *       2. CBI selecting TS THC-SPI or TS GSPI with FSP present is invalid case.
 	 */
 	if (fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_GSPI)) ||
-		fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI))) {
+		fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI)) ||
+		fw_config_probe(FW_CONFIG(TOUCHSCREEN, TOUCHSCREEN_THC_SPI_ELAN_REX))) {
 		/*  board has TS SPI rework and not FPS support */
 	} else if (fw_config_probe(FW_CONFIG(FP, FP_PRESENT))) {
 		GPIO_PADBASED_OVERRIDE(padbased_table, fp_enable_pads);
 	} else {
 		GPIO_PADBASED_OVERRIDE(padbased_table, fp_disable_pads);
 	}
+}
+
+void variant_pre_dev_init_chips_configure(void)
+{
+	if (!fw_config_probe(FW_CONFIG(SD, SD_NONE)))
+		GPIO_CONFIGURE_PADS(post_x1slot_pads);
 }

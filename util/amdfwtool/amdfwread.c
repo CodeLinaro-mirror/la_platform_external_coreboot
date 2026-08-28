@@ -8,8 +8,6 @@
 #include <unistd.h>
 #include "amdfwtool.h"
 
-#define FILE_REL_MASK 0xffffff
-
 #define ERR(...) fprintf(stderr, __VA_ARGS__)
 
 enum spi_frequency {
@@ -35,11 +33,37 @@ enum spi_read_mode {
 /* Possible locations for the header */
 const uint32_t fw_header_offsets[] = {
 	0xfa0000,
+	0xf20000,
 	0xe20000,
 	0xc20000,
 	0x820000,
 	0x020000,
 };
+
+/* Possible locations for the header on 8 MiB ROM */
+const uint32_t fw_header_offsets_8MiB[] = {
+	0x7A0000,
+	0x720000,
+	0x620000,
+	0x420000,
+	0x020000,
+};
+
+/* Possible locations for the header on 4 MiB ROM */
+const uint32_t fw_header_offsets_4MiB[] = {
+	0x3A0000,
+	0x320000,
+	0x220000,
+	0x020000,
+};
+
+/* Size of the FW in bytes */
+static uint32_t rom_size;
+
+static uint32_t file_rel_mask(uint32_t addr)
+{
+	return addr & (rom_size - 1);
+}
 
 /* Converts addresses to be relative to the start of the file */
 static uint64_t relative_offset(uint32_t header_offset, uint64_t addr, uint64_t mode)
@@ -48,18 +72,19 @@ static uint64_t relative_offset(uint32_t header_offset, uint64_t addr, uint64_t 
 	/* Since this utility operates on the BIOS file, physical address is converted
 	   relative to the start of the BIOS file. */
 	case AMD_ADDR_PHYSICAL:
-		if (addr < SPI_ROM_BASE || addr > (SPI_ROM_BASE + FILE_REL_MASK)) {
+		if (addr < MAX(SPI_ROM_BASE, 0xffffffff - rom_size + 1) ||
+		    addr > 0xffffffff) {
 			ERR("Invalid address(%lx) or mode(%lx)\n", addr, mode);
 			exit(1);
 		}
-		return addr & FILE_REL_MASK;
+		return file_rel_mask(addr);
 
 	case AMD_ADDR_REL_BIOS:
-		if (addr > FILE_REL_MASK) {
+		if (addr >= rom_size) {
 			ERR("Invalid address(%lx) or mode(%lx)\n", addr, mode);
 			exit(1);
 		}
-		return addr & FILE_REL_MASK;
+		return file_rel_mask(addr);
 
 	case AMD_ADDR_REL_TAB:
 		return addr + header_offset;
@@ -85,9 +110,9 @@ static int read_header(FILE *fw, uint32_t offset, void *header, size_t header_si
 	return 0;
 }
 
-static int read_fw_header(FILE *fw, uint32_t offset, embedded_firmware *fw_header)
+static int read_fw_header(FILE *fw, uint32_t offset, struct embedded_firmware *fw_header)
 {
-	if (read_header(fw, offset, fw_header, sizeof(embedded_firmware))) {
+	if (read_header(fw, offset, fw_header, sizeof(struct embedded_firmware))) {
 		ERR("Failed to read fw header at 0x%x\n", offset);
 		return 1;
 	}
@@ -95,13 +120,27 @@ static int read_fw_header(FILE *fw, uint32_t offset, embedded_firmware *fw_heade
 	return fw_header->signature != EMBEDDED_FW_SIGNATURE;
 }
 
-static int read_psp_directory(FILE *fw, uint32_t offset, uint32_t expected_cookie,
-			psp_directory_header *header, psp_directory_entry **entries,
-			size_t *num_entries)
+/* Returns true if there's a PSP directory with the expected cookie */
+static bool test_if_psp_directory(FILE *fw, uint32_t offset, uint32_t expected_cookie)
 {
-	offset &= FILE_REL_MASK;
+	struct psp_directory_header header;
+	offset = file_rel_mask(offset);
 
-	if (read_header(fw, offset, header, sizeof(psp_directory_header))) {
+	if (read_header(fw, offset, &header, sizeof(struct psp_directory_header))) {
+		ERR("Failed to read PSP header\n");
+		return false;
+	}
+	return header.cookie == expected_cookie;
+}
+
+static int read_psp_directory(FILE *fw, uint32_t offset, uint32_t expected_cookie,
+			      struct psp_directory_header *header,
+			      struct psp_directory_entry **entries,
+			      size_t *num_entries)
+{
+	offset = file_rel_mask(offset);
+
+	if (read_header(fw, offset, header, sizeof(struct psp_directory_header))) {
 		ERR("Failed to read PSP header\n");
 		return 1;
 	}
@@ -118,8 +157,8 @@ static int read_psp_directory(FILE *fw, uint32_t offset, uint32_t expected_cooki
 
 	/* Read the entries */
 	*num_entries = header->num_entries;
-	*entries = malloc(sizeof(psp_directory_entry) * header->num_entries);
-	if (fread(*entries, sizeof(psp_directory_entry), header->num_entries, fw)
+	*entries = malloc(sizeof(struct psp_directory_entry) * header->num_entries);
+	if (fread(*entries, sizeof(struct psp_directory_entry), header->num_entries, fw)
 		!= header->num_entries) {
 		ERR("Failed to read %d PSP entries\n", header->num_entries);
 		return 1;
@@ -128,18 +167,18 @@ static int read_psp_directory(FILE *fw, uint32_t offset, uint32_t expected_cooki
 	return 0;
 }
 
-static int read_ish_directory(FILE *fw, uint32_t offset, ish_directory_table *table)
+static int read_ish_directory(FILE *fw, uint32_t offset, struct ish_directory_table *table)
 {
-	return read_header(fw, offset & FILE_REL_MASK, table, sizeof(*table));
+	return read_header(fw, file_rel_mask(offset), table, sizeof(*table));
 }
 
 static int read_bios_directory(FILE *fw, uint32_t offset, uint32_t expected_cookie,
-			bios_directory_hdr *header, bios_directory_entry **entries,
-			size_t *num_entries)
+			       struct bios_directory_hdr *header, struct bios_directory_entry **entries,
+			       size_t *num_entries)
 {
-	offset &= FILE_REL_MASK;
+	offset = file_rel_mask(offset);
 
-	if (read_header(fw, offset, header, sizeof(bios_directory_hdr))) {
+	if (read_header(fw, offset, header, sizeof(struct bios_directory_hdr))) {
 		ERR("Failed to read BIOS header\n");
 		return 1;
 	}
@@ -156,8 +195,8 @@ static int read_bios_directory(FILE *fw, uint32_t offset, uint32_t expected_cook
 
 	/* Read the entries */
 	*num_entries = header->num_entries;
-	*entries = malloc(sizeof(bios_directory_entry) * header->num_entries);
-	if (fread(*entries, sizeof(bios_directory_entry), header->num_entries, fw)
+	*entries = malloc(sizeof(struct bios_directory_entry) * header->num_entries);
+	if (fread(*entries, sizeof(struct bios_directory_entry), header->num_entries, fw)
 		!= header->num_entries) {
 		ERR("Failed to read %d BIOS entries\n", header->num_entries);
 		return 1;
@@ -166,9 +205,9 @@ static int read_bios_directory(FILE *fw, uint32_t offset, uint32_t expected_cook
 	return 0;
 }
 
-static int read_soft_fuse(FILE *fw, const embedded_firmware *fw_header)
+static int read_soft_fuse(FILE *fw, const struct embedded_firmware *fw_header)
 {
-	psp_directory_entry *current_entries = NULL;
+	struct psp_directory_entry *current_entries = NULL;
 	size_t num_current_entries = 0;
 
 	uint32_t psp_offset = 0;
@@ -178,7 +217,7 @@ static int read_soft_fuse(FILE *fw, const embedded_firmware *fw_header)
 	else
 		psp_offset = fw_header->new_psp_directory;
 
-	psp_directory_header header;
+	struct psp_directory_header header;
 	if (read_psp_directory(fw, psp_offset, PSP_COOKIE, &header,
 		       &current_entries, &num_current_entries) != 0)
 		return 1;
@@ -186,7 +225,7 @@ static int read_soft_fuse(FILE *fw, const embedded_firmware *fw_header)
 	while (1) {
 		uint32_t l2_dir_offset = 0;
 		uint32_t ish_dir_offset;
-		ish_directory_table ish_dir;
+		struct ish_directory_table ish_dir;
 
 		for (size_t i = 0; i < num_current_entries; i++) {
 			uint32_t type = current_entries[i].type;
@@ -195,14 +234,14 @@ static int read_soft_fuse(FILE *fw, const embedded_firmware *fw_header)
 			uint64_t fuse;
 
 			switch (type) {
-			case AMD_PSP_FUSE_CHAIN:
+			case AMD_FW_PSP_FUSE_CHAIN:
 				fuse = mode << 62 | addr;
 
 				printf("Soft-fuse:0x%lx\n", fuse);
 				free(current_entries);
 				return 0;
 
-			case AMD_FW_L2_PTR:
+			case AMD_FW_PSP_L2_PTR:
 				/* There's a second level PSP directory to read */
 				if (l2_dir_offset != 0) {
 					ERR("Duplicate PSP L2 Entry, prior offset: %08x\n",
@@ -214,7 +253,7 @@ static int read_soft_fuse(FILE *fw, const embedded_firmware *fw_header)
 				l2_dir_offset = relative_offset(psp_offset, addr, mode);
 				break;
 
-			case AMD_FW_RECOVERYAB_A:
+			case AMD_FW_PSP_RECOVERYAB_A:
 				if (l2_dir_offset != 0) {
 					ERR("Duplicate PSP L2 Entry, prior offset: %08x\n",
 										l2_dir_offset);
@@ -222,7 +261,7 @@ static int read_soft_fuse(FILE *fw, const embedded_firmware *fw_header)
 					return 1;
 				}
 
-				ish_dir_offset = relative_offset(psp_offset, addr, mode);
+				ish_dir_offset = relative_offset(psp_offset, addr, AMD_ADDR_REL_BIOS);
 				if (read_ish_directory(fw, ish_dir_offset, &ish_dir) != 0) {
 					ERR("Error reading ISH directory\n");
 					free(current_entries);
@@ -256,8 +295,50 @@ static int read_soft_fuse(FILE *fw, const embedded_firmware *fw_header)
 #define MAX_NUM_LEVELS 10
 #define MAX_INDENT_PER_LEVEL 4
 #define MAX_INDENTATION_LEN (MAX_NUM_LEVELS * MAX_INDENT_PER_LEVEL + 1)
+
+static void dump_directory_header(struct psp_directory_header *header, uint8_t level)
+{
+	char indent[MAX_INDENTATION_LEN] = {0};
+
+	for (uint8_t i = 0; i < level && i < MAX_NUM_LEVELS; i++)
+		strcat(indent, "    ");
+
+	printf("%sHeader:", indent);
+	printf("\n%s  Checksum:              %08X",
+	       indent, header->checksum);
+	printf("\n%s  Number of entries:     %u",
+	       indent, header->num_entries);
+	printf("\n%s  Additional Info:       %08x",
+	       indent, header->additional_info);
+	printf("\n%s    Version:             %u",
+	       indent, header->additional_info_fields.version);
+	if (header->additional_info_fields.version == 1) {
+		printf("\n%s    Directory size:      %x",
+		       indent, header->additional_info_fields_v1.dir_size * 4 * KiB);
+		printf("\n%s    SPI block size:      %x",
+		       indent,
+		       4 * KiB * (1 << header->additional_info_fields_v1.spi_block_size));
+		printf("\n%s    Dir header size:     %x",
+		       indent, header->additional_info_fields_v1.dir_hdr_size * KiB);
+		printf("\n%s    Address mode:        %u",
+		       indent, header->additional_info_fields_v1.address_mode);
+	} else {
+		printf("\n%s    Directory size:      %x",
+		       indent, header->additional_info_fields.dir_size * 4 * KiB);
+		printf("\n%s    SPI block size:      %x",
+		       indent,
+		       4 * KiB * (1 << header->additional_info_fields.spi_block_size));
+		printf("\n%s    Base address:        %x",
+		       indent, header->additional_info_fields.base_addr << 12);
+		printf("\n%s    Address mode:        %u",
+		       indent, header->additional_info_fields.address_mode);
+	}
+	printf("\n\n");
+}
+
 static void do_indentation_string(char *dest, uint8_t level)
 {
+	dest[0]	= '\0';
 	for (uint8_t i = 0; i < level && i < MAX_NUM_LEVELS; i++)
 		strcat(dest, "    ");
 	strcat(dest, "+-->");
@@ -265,11 +346,11 @@ static void do_indentation_string(char *dest, uint8_t level)
 
 static int amdfw_bios_dir_walk(FILE *fw, uint32_t bios_offset, uint32_t cookie, uint8_t level)
 {
-	bios_directory_entry *current_entries = NULL;
+	struct bios_directory_entry *current_entries = NULL;
 	size_t num_current_entries = 0;
-	bios_directory_hdr header;
+	struct bios_directory_hdr header;
 	uint32_t l2_dir_offset = 0;
-	uint64_t dir_mode = 0;
+	uint64_t dir_mode = AMD_ADDR_PHYSICAL;
 	char indent[MAX_INDENTATION_LEN] = {0};
 
 	if (read_bios_directory(fw, bios_offset, cookie, &header,
@@ -281,13 +362,15 @@ static int amdfw_bios_dir_walk(FILE *fw, uint32_t bios_offset, uint32_t cookie, 
 	else
 		dir_mode = header.additional_info_fields.address_mode;
 
+	dump_directory_header((struct psp_directory_header *)&header, level);
+
 	do_indentation_string(indent, level);
 	for (size_t i = 0; i < num_current_entries; i++) {
 		uint32_t type = current_entries[i].type;
 		uint64_t mode = current_entries[i].address_mode;
 		uint64_t addr = current_entries[i].source;
 
-		if (dir_mode < 2)
+		if (dir_mode < AMD_ADDR_REL_TAB)
 			mode = dir_mode;
 
 		if (type == AMD_BIOS_APOB || type == AMD_BIOS_PSP_SHARED_MEM)
@@ -331,7 +414,7 @@ static int amdfw_bios_dir_walk(FILE *fw, uint32_t bios_offset, uint32_t cookie, 
  */
 static int amdfw_psp_dir_size(FILE *fw, uint32_t psp_offset, uint32_t cookie, uint32_t *size)
 {
-	psp_directory_header header;
+	struct psp_directory_header header;
 
 	if (!fw || !size)
 		return -1;
@@ -344,7 +427,7 @@ static int amdfw_psp_dir_size(FILE *fw, uint32_t psp_offset, uint32_t cookie, ui
 	else
 		*size = header.additional_info_fields.dir_size;
 
-	*size *= TABLE_ALIGNMENT;
+	*size *= TABLE_GRANULARITY;
 	return 0;
 }
 
@@ -360,7 +443,7 @@ static int amdfw_psp_dir_size(FILE *fw, uint32_t psp_offset, uint32_t cookie, ui
  */
 static int amdfw_bios_dir_size(FILE *fw, uint32_t bios_offset, uint32_t cookie, uint32_t *size)
 {
-	bios_directory_hdr header;
+	struct bios_directory_hdr header;
 
 	if (!fw || !size)
 		return -1;
@@ -373,20 +456,20 @@ static int amdfw_bios_dir_size(FILE *fw, uint32_t bios_offset, uint32_t cookie, 
 	else
 		*size = header.additional_info_fields.dir_size;
 
-	*size *= TABLE_ALIGNMENT;
+	*size *= TABLE_GRANULARITY;
 	return 0;
 }
 
 static int amdfw_psp_dir_walk(FILE *fw, uint32_t psp_offset, uint32_t cookie, uint8_t level)
 {
-	psp_directory_entry *current_entries = NULL;
+	struct psp_directory_entry *current_entries = NULL;
 	size_t num_current_entries = 0;
-	psp_directory_header header;
-	uint32_t l2_dir_offset = 0;
+	struct psp_directory_header header;
+	uint32_t l2_dir_offset = 0, l2b_dir_offset = 0;
 	uint32_t bios_dir_offset = 0;
 	uint32_t ish_dir_offset = 0;
-	ish_directory_table ish_dir;
-	uint64_t dir_mode = 0;
+	struct ish_directory_table ish_dir;
+	uint64_t dir_mode = AMD_ADDR_PHYSICAL;
 	char indent[MAX_INDENTATION_LEN] = {0};
 
 	if (read_psp_directory(fw, psp_offset, cookie, &header,
@@ -398,16 +481,23 @@ static int amdfw_psp_dir_walk(FILE *fw, uint32_t psp_offset, uint32_t cookie, ui
 	else
 		dir_mode = header.additional_info_fields.address_mode;
 
+	dump_directory_header(&header, level);
+
 	do_indentation_string(indent, level);
 	for (size_t i = 0; i < num_current_entries; i++) {
 		uint32_t type = current_entries[i].type;
 		uint64_t mode = current_entries[i].address_mode;
 		uint64_t addr = current_entries[i].addr;
 		uint32_t dir_size = 0;
-		if (dir_mode < 2)
+
+		if (dir_mode < AMD_ADDR_REL_TAB)
 			mode = dir_mode;
 
-		if (type == AMD_PSP_FUSE_CHAIN)
+		/* RECOVERY_AB is always relative to BIOS */
+		if (type == AMD_FW_PSP_RECOVERYAB_B || type == AMD_FW_PSP_RECOVERYAB_A)
+			mode = AMD_ADDR_REL_BIOS;
+
+		if (type == AMD_FW_PSP_FUSE_CHAIN)
 			printf("%sPSP%s: 0x%02x 0x%lx(Soft-fuse)\n",
 				indent, cookie == PSP_COOKIE ? "L1" : "L2",
 				type, (uint64_t)current_entries[i].address_mode << 62 | addr);
@@ -418,7 +508,7 @@ static int amdfw_psp_dir_walk(FILE *fw, uint32_t psp_offset, uint32_t cookie, ui
 				current_entries[i].size);
 
 		switch (type) {
-		case AMD_FW_L2_PTR:
+		case AMD_FW_PSP_L2_PTR:
 			/* There's a second level PSP directory to read */
 			if (l2_dir_offset != 0) {
 				ERR("Duplicate PSP L2 Entry, prior offset: %08x\n",
@@ -428,7 +518,6 @@ static int amdfw_psp_dir_walk(FILE *fw, uint32_t psp_offset, uint32_t cookie, ui
 			}
 
 			l2_dir_offset = relative_offset(psp_offset, addr, mode);
-			printf("    %sPSPL2: Dir  0x%08x\n", indent, l2_dir_offset);
 			if (amdfw_psp_dir_size(fw, l2_dir_offset, PSPL2_COOKIE, &dir_size) == 0)
 				printf("    %sPSPL2: Dir  [0x%08x-0x%08x)\n", indent, l2_dir_offset, l2_dir_offset + dir_size);
 			else
@@ -436,7 +525,44 @@ static int amdfw_psp_dir_walk(FILE *fw, uint32_t psp_offset, uint32_t cookie, ui
 			amdfw_psp_dir_walk(fw, l2_dir_offset, PSPL2_COOKIE, level + 2);
 			break;
 
-		case AMD_FW_RECOVERYAB_A:
+		case AMD_FW_PSP_RECOVERYAB_B:
+			if (l2b_dir_offset != 0) {
+				ERR("Duplicate PSP L2B Entry, prior offset: %08x\n",
+					l2b_dir_offset);
+				free(current_entries);
+				return 1;
+			}
+
+			ish_dir_offset = relative_offset(psp_offset, addr, AMD_ADDR_REL_BIOS);
+			/* Test if it points to PSP L2 */
+			if (test_if_psp_directory(fw, ish_dir_offset, PSPL2_COOKIE)) {
+				/* Legacy A/B recovery has no ISH */
+				l2b_dir_offset = ish_dir_offset;
+			} else {
+				/* Newer platforms use ISH for A/B recovery */
+				if (read_ish_directory(fw, ish_dir_offset, &ish_dir) != 0) {
+					ERR("Error reading ISH directory\n");
+					free(current_entries);
+					return 1;
+				}
+				do_indentation_string(indent, level);
+				printf("    %sISHB: PSPID 0x%08x\n", indent, ish_dir.psp_id);
+				do_indentation_string(indent, level+1);
+
+				l2b_dir_offset = ish_dir.pl2_location;
+			}
+
+			if (amdfw_psp_dir_size(fw, l2b_dir_offset, PSPL2_COOKIE, &dir_size) == 0)
+				printf("    %sPSPL2(B): Dir  [0x%08x-0x%08x)\n", indent, l2b_dir_offset, l2b_dir_offset + dir_size);
+			else
+				printf("    %sPSPL2(B): Dir  @0x%08x\n", indent, l2b_dir_offset);
+			amdfw_psp_dir_walk(fw, l2b_dir_offset, PSPL2_COOKIE, level + 3);
+
+			do_indentation_string(indent, level);
+
+			break;
+
+		case AMD_FW_PSP_RECOVERYAB_A:
 			if (l2_dir_offset != 0) {
 				ERR("Duplicate PSP L2 Entry, prior offset: %08x\n",
 									l2_dir_offset);
@@ -444,22 +570,34 @@ static int amdfw_psp_dir_walk(FILE *fw, uint32_t psp_offset, uint32_t cookie, ui
 				return 1;
 			}
 
-			ish_dir_offset = relative_offset(psp_offset, addr, mode);
-			if (read_ish_directory(fw, ish_dir_offset, &ish_dir) != 0) {
-				ERR("Error reading ISH directory\n");
-				free(current_entries);
-				return 1;
+			ish_dir_offset = relative_offset(psp_offset, addr, AMD_ADDR_REL_BIOS);
+			/* Test if it points to PSP L2 */
+			if (test_if_psp_directory(fw, ish_dir_offset, PSPL2_COOKIE)) {
+				/* Legacy A/B recovery has no ISH */
+				l2_dir_offset = ish_dir_offset;
+			} else {
+				/* Newer platforms use ISH for A/B recovery */
+				if (read_ish_directory(fw, ish_dir_offset, &ish_dir) != 0) {
+					ERR("Error reading ISH directory\n");
+					free(current_entries);
+					return 1;
+				}
+				do_indentation_string(indent, level);
+				printf("    %sISHA: PSPID 0x%08x\n", indent, ish_dir.psp_id);
+				do_indentation_string(indent, level+1);
+
+				l2_dir_offset = ish_dir.pl2_location;
 			}
 
-			l2_dir_offset = ish_dir.pl2_location;
 			if (amdfw_psp_dir_size(fw, l2_dir_offset, PSPL2_COOKIE, &dir_size) == 0)
 				printf("    %sPSPL2: Dir  [0x%08x-0x%08x)\n", indent, l2_dir_offset, l2_dir_offset + dir_size);
 			else
 				printf("    %sPSPL2: Dir  @0x%08x\n", indent, l2_dir_offset);
-			amdfw_psp_dir_walk(fw, l2_dir_offset, PSPL2_COOKIE, level + 2);
+			amdfw_psp_dir_walk(fw, l2_dir_offset, PSPL2_COOKIE, level + 3);
+			do_indentation_string(indent, level);
 			break;
 
-		case AMD_FW_BIOS_TABLE:
+		case AMD_FW_PSP_BIOS_TABLE:
 			bios_dir_offset = relative_offset(psp_offset, addr, mode);
 			if (amdfw_bios_dir_size(fw, bios_dir_offset, BHDL2_COOKIE, &dir_size) == 0)
 				printf("    %sBIOSL2: Dir  [0x%08x-0x%08x)\n", indent, bios_dir_offset, bios_dir_offset + dir_size);
@@ -478,7 +616,7 @@ static int amdfw_psp_dir_walk(FILE *fw, uint32_t psp_offset, uint32_t cookie, ui
 	return 0;
 }
 
-static int list_amdfw_psp_dir(FILE *fw, const embedded_firmware *fw_header)
+static int list_amdfw_psp_dir(FILE *fw, const struct embedded_firmware *fw_header)
 {
 	uint32_t psp_offset = 0, dir_size = 0;
 
@@ -497,7 +635,7 @@ static int list_amdfw_psp_dir(FILE *fw, const embedded_firmware *fw_header)
 	return 0;
 }
 
-static int list_amdfw_bios_dir(FILE *fw, const embedded_firmware *fw_header)
+static int list_amdfw_bios_dir(FILE *fw, const struct embedded_firmware *fw_header)
 {
 	uint32_t dir_size = 0;
 
@@ -516,7 +654,7 @@ static int list_amdfw_bios_dir(FILE *fw, const embedded_firmware *fw_header)
 }
 
 
-static int list_amdfw_ro(FILE *fw, const embedded_firmware *fw_header)
+static int list_amdfw_ro(FILE *fw, const struct embedded_firmware *fw_header)
 {
 	printf("Table: FW   Offset     Size\n");
 	list_amdfw_psp_dir(fw, fw_header);
@@ -582,9 +720,34 @@ static void decode_spi_read_mode(unsigned int mode)
 	}
 }
 
-static int dump_efw(const embedded_firmware *fw_header)
+static void print_bios_size(uint8_t size)
 {
-	printf("EFS Generation:    %s\n", fw_header->efs_gen.gen ? "first" : "second");
+	printf("\n  BIOS size:             ");
+
+	switch (size) {
+	case 0:
+		printf("16MB");
+		break;
+	case 1:
+		printf("32MB");
+		break;
+	case 2:
+		printf("48MB");
+		break;
+	case 3:
+		printf("64MB");
+		break;
+	case 0xff:
+		printf("not implemented");
+		break;
+	default:
+		printf("unknown<%x>size", size);
+	}
+}
+
+static int dump_efw(const struct embedded_firmware *fw_header)
+{
+	printf("EFS Generation:            %s\n", fw_header->efs_gen.gen ? "first" : "second");
 
 	printf("\nFamily 15h Models 60h-6Fh");
 	printf("\n  SPI Read Mode          ");
@@ -592,19 +755,48 @@ static int dump_efw(const embedded_firmware *fw_header)
 	printf("\n  SPI Frequency:         ");
 	decode_spi_frequency(fw_header->fast_speed_new_f15_mod_60_6f);
 
-	printf("\n\nFamily 17h Models 00h-0Fh, 10h-1Fh");
+	printf("\n\nFamily 17h Models 00h-0Fh");
+	printf("\n  PSP Dir:               %08x", fw_header->new_psp_directory);
+	printf("\n  BIOS Dir:              %08x", fw_header->bios0_entry);
 	printf("\n  SPI Read Mode:         ");
 	decode_spi_read_mode(fw_header->spi_readmode_f17_mod_00_2f);
 	printf("\n  Fast Speed New:        ");
 	decode_spi_frequency(fw_header->spi_fastspeed_f17_mod_00_2f);
 	printf("\n  QPR_Dummy Cycle configure:    0x%02x\n", fw_header->qpr_dummy_cycle_f17_mod_00_2f);
 
+	printf("\n\nFamily 17h Models 10h-1Fh");
+	printf("\n  BIOS Dir:              %08x", fw_header->bios1_entry);
+
 	printf("\nFamily 17h Models 30h-3Fh and later Families");
+	printf("\n  BIOS Dir:              %08x", fw_header->bios2_entry);
 	printf("\n  SPI Read Mode:         ");
 	decode_spi_read_mode(fw_header->spi_readmode_f17_mod_30_3f);
 	printf("\n  SPI Fast Speed:        ");
 	decode_spi_frequency(fw_header->spi_fastspeed_f17_mod_30_3f);
 	printf("\n  Micron Detect Flag:    0x%02x\n", fw_header->micron_detect_f17_mod_30_3f);
+
+	printf("\nFamily 19h Models 00h-0Fh and later Families");
+	printf("\n  Multi Gen EFS:         %08x", fw_header->multi_gen_efs);
+	printf("\n  BIOS Dir:              %08x\n", fw_header->bios3_entry);
+
+	printf("\nFamily 1Ah Models 50h-5Fh and later Families");
+	printf("\n  PSPL1 backup:          %08x", fw_header->psp_bak_directory);
+	printf("\n  BIOS Dir:              %08x\n", fw_header->bios3_entry);
+
+	printf("\nMisc info");
+	printf("\n  Promontory FW:         %08x", fw_header->promontory_fw_ptr);
+	printf("\n  LP Promontory FW:      %08x", fw_header->lp_promontory_fw_ptr);
+	printf("\n  Promontory19 FW:       %08x", fw_header->promontory19_fw_ptr);
+	printf("\n  Vendor ID:             %04x", fw_header->vendor_id);
+	printf("\n  Board ID:              %04x", fw_header->board_id);
+	printf("\n  ESPI0 Config:          %02x", fw_header->espi0_config0);
+	printf("\n  ESPI0 Config1:         %02x", fw_header->espi0_config1);
+	printf("\n  ESPI1 Config:          %02x", fw_header->espi1_config0);
+	printf("\n  ESPI1 Config1:         %02x", fw_header->espi1_config1);
+	printf("\n  UBU Table:             %08x", fw_header->ubu_table);
+	print_bios_size(fw_header->bios_size);
+	printf("\n\n");
+
 	return 0;
 }
 
@@ -637,6 +829,7 @@ int main(int argc, char **argv)
 {
 	char *fw_file = NULL;
 	int mode_dump = 0;
+	ssize_t fw_size;
 
 	int selected_functions = 0;
 	while (1) {
@@ -678,13 +871,44 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	/* Get file size */
+	fseek(fw, 0, SEEK_END);
+	if ((fw_size = ftell(fw)) == -1) {
+		ERR("Failed to get FW file size\n");
+		fclose(fw);
+		return -1;
+	}
+	if (fw_size > 128 * MiB) {
+		ERR("FW ROM size 0x%zx not supported\n", fw_size);
+		fclose(fw);
+		return -1;
+	}
+	fseek(fw, 0, SEEK_SET);
+	rom_size = fw_size;
+
 	/* Find the FW header by checking each possible location */
-	embedded_firmware fw_header;
+	struct embedded_firmware fw_header;
 	int found_header = 0;
-	for (size_t i = 0; i < ARRAY_SIZE(fw_header_offsets); i++) {
-		if (read_fw_header(fw, fw_header_offsets[i], &fw_header) == 0) {
-			found_header = 1;
-			break;
+	if (rom_size <= 4 * MiB) {
+		for (size_t i = 0; i < ARRAY_SIZE(fw_header_offsets_4MiB); i++) {
+			if (read_fw_header(fw, fw_header_offsets_4MiB[i], &fw_header) == 0) {
+				found_header = 1;
+				break;
+			}
+		}
+	} else if (rom_size <= 8 * MiB) {
+		for (size_t i = 0; i < ARRAY_SIZE(fw_header_offsets_8MiB); i++) {
+			if (read_fw_header(fw, fw_header_offsets_8MiB[i], &fw_header) == 0) {
+				found_header = 1;
+				break;
+			}
+		}
+	} else {
+		for (size_t i = 0; i < ARRAY_SIZE(fw_header_offsets); i++) {
+			if (read_fw_header(fw, fw_header_offsets[i], &fw_header) == 0) {
+				found_header = 1;
+				break;
+			}
 		}
 	}
 

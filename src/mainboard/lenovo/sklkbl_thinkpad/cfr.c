@@ -2,8 +2,6 @@
 
 #include <boot/coreboot_tables.h>
 #include <drivers/option/cfr_frontend.h>
-#include <ec/lenovo/h8/cfr.h>
-#include <ec/lenovo/pmh7/cfr.h>
 #include <intelblocks/cfr.h>
 #include <soc/cfr.h>
 #include <static.h>
@@ -24,11 +22,7 @@ static const struct sm_object dgpu = SM_DECLARE_ENUM({
 	.opt_name	= "dgpu_enable",
 	.ui_name	= "dGPU",
 	.ui_helptext	= "Enable or disable the dGPU",
-	.default_value	= 0,
-	.values		= (const struct sm_enum_value[]) {
-				{ "Disabled",	0	},
-				{ "Enabled",	1	},
-				SM_ENUM_VALUE_END	},
+	.default_value	= false,
 }, WITH_CALLBACK(update_dgpu));
 
 static struct sm_obj_form system = {
@@ -51,29 +45,7 @@ static struct sm_obj_form system = {
 	},
 };
 
-static struct sm_obj_form ec = {
-	.ui_name = "Embedded Controller",
-	.obj_list = (const struct sm_object *[]) {
-		&bluetooth,
-		&backlight,
-		&uwb,
-		&usb_always_on,
-		&volume,
-		&wlan,
-		&wwan,
-		&pm_beeps,
-		&battery_beep,
-		&fn_ctrl_swap,
-		&sticky_fn,
-		&f1_to_f12_as_primary,
-		&touchpad,
-		&trackpoint,
-		NULL
-	},
-};
-
 static struct sm_obj_form *sm_root[] = {
-	&ec,
 	&system,
 	NULL
 };

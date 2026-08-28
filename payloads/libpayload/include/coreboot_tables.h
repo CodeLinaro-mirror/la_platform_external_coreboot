@@ -85,6 +85,7 @@ enum {
 	CB_TAG_TYPE_C_INFO		= 0x0042,
 	CB_TAG_ACPI_RSDP                = 0x0043,
 	CB_TAG_PCIE			= 0x0044,
+	CB_TAG_PANEL_POWEROFF		= 0x0049,
 	CB_TAG_CMOS_OPTION_TABLE	= 0x00c8,
 	CB_TAG_OPTION			= 0x00c9,
 	CB_TAG_OPTION_ENUM		= 0x00ca,
@@ -446,10 +447,27 @@ struct cb_acpi_rsdp {
 	cb_uint64_t rsdp_pointer; /* Address of the ACPI RSDP */
 };
 
+struct cb_panel_poweroff {
+	uint32_t tag;
+	uint32_t size;
+
+	/* MIPI DSI poweroff commands from panel_serializable_data. */
+	uint8_t cmd[];
+};
+
 enum boot_mode_t {
+	/* Regular boot scenarios */
 	CB_BOOT_MODE_NORMAL,
+	/* Device is booting in low-batter w/o charger attached */
 	CB_BOOT_MODE_LOW_BATTERY,
+	/* Device is booting in low-batter w/ charger attached */
+	CB_BOOT_MODE_LOW_BATTERY_CHARGING,
+	/* Device is booting in due to charger insertion */
 	CB_BOOT_MODE_OFFMODE_CHARGING,
+	/* Device is booting in due to RTC alarm */
+	CB_BOOT_MODE_RTC_WAKE,
+	/* Device is booting in "no-battery" */
+	CB_BOOT_MODE_NO_BATTERY,
 };
 
 /*

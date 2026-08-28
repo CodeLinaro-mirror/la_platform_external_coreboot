@@ -1,11 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 
+#include <common/memory.h>
+#include <console/console.h>
+#include <fsp/api.h>
 #include <option.h>
 #include <soc/meminit.h>
 #include <soc/romstage.h>
 #include <types.h>
 
 #include <gpio.h>
+
+#define MEMORY_SPEED_DEFAULT 1
 
 static uint8_t get_memory_config_straps(void)
 {
@@ -40,16 +45,43 @@ static uint8_t get_memory_config_straps(void)
 	return (uint8_t)gpio_base2_value(spd_id, ARRAY_SIZE(spd_id));
 }
 
-static uint8_t strap_to_cbfs_index(uint8_t strap)
+static uint8_t strap_to_memcfg_index(uint8_t strap)
 {
 	switch (strap) {
-	case 0:	// 32GB
+	case 0: /* 32GB */
 		return 1;
-	case 8:	// 64GB
+	case 8: /* 64GB */
 		return 2;
-	default:// 16GB
+	default: /* 16GB */
 		return 0;
 	}
+}
+
+static uint8_t memcfg_and_speed_to_cbfs_index(uint8_t memcfg, unsigned int speed)
+{
+	if (speed > 2)
+		speed = 2;
+	return (uint8_t)(memcfg * 3 + speed);
+}
+
+static unsigned int get_memory_speed_option(void)
+{
+	return starlabs_get_memory_speed_option(MEMORY_SPEED_DEFAULT);
+}
+
+static uint8_t get_spd_cbfs_index(void)
+{
+	const uint8_t strap = get_memory_config_straps();
+	const uint8_t memcfg = strap_to_memcfg_index(strap);
+	const unsigned int speed = get_memory_speed_option();
+	const uint8_t cbfs_index = memcfg_and_speed_to_cbfs_index(memcfg, speed);
+
+	return cbfs_index;
+}
+
+uint8_t fsp_memory_mainboard_version(void)
+{
+	return get_spd_cbfs_index();
 }
 
 void mainboard_memory_init_params(FSPM_UPD *mupd)
@@ -115,13 +147,19 @@ void mainboard_memory_init_params(FSPM_UPD *mupd)
 	};
 
 	const bool half_populated = false;
+	const uint8_t cbfs_index = get_spd_cbfs_index();
+
+	printk(BIOS_INFO, "Memory straps=%u SPD index=%u\n", get_memory_config_straps(),
+	       cbfs_index);
 
 	const struct mem_spd lpddr5_spd_info = {
 		.topo = MEM_TOPO_MEMORY_DOWN,
-		.cbfs_index = strap_to_cbfs_index(get_memory_config_straps()),
+		.cbfs_index = cbfs_index,
 	};
 
 	memcfg_init(mupd, &mem_config, &lpddr5_spd_info, half_populated);
+
+	mupd->FspmConfig.PchHdaDspEnable = get_uint_option("hda_dsp", 1);
 
 	const uint8_t vtd = get_uint_option("vtd", 1);
 	mupd->FspmConfig.VtdDisable = !vtd;
@@ -141,5 +179,4 @@ void mainboard_memory_init_params(FSPM_UPD *mupd)
 	}
 
 	mupd->FspmConfig.DmiMaxLinkSpeed = 4;
-	mupd->FspmConfig.GpioOverride = 0;
 };

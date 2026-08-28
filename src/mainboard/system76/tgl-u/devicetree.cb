@@ -19,7 +19,7 @@ chip soc/intel/tigerlake
 
 # FSP Memory (soc/intel/tigerlake/romstage/fsp_params.c)
 	# Enable C6 DRAM
-	register "enable_c6dram" = "1"
+	register "enable_c6dram" = "true"
 
 	# System Agent dynamic frequency support
 	register "SaGv" = "SaGv_Enabled"
@@ -66,7 +66,6 @@ chip soc/intel/tigerlake
 
 # Actual device tree
 	device domain 0 on
-		device ref system_agent on end
 		device ref igpu on
 			# DDIA is eDP
 			register "DdiPortAConfig" = "DDI_PORT_CFG_EDP"
@@ -122,9 +121,9 @@ chip soc/intel/tigerlake
 			register "SerialIoUartMode[PchSerialIoIndexUART2]" = "PchSerialIoSkipInit"
 		end
 		device ref pch_espi on
-			register "gen1_dec" = "0x00040069"
-			register "gen2_dec" = "0x00fc0E01"
-			register "gen3_dec" = "0x00fc0F01"
+			register "gen1_dec" = "LPC_IO(0x68, 0x8)"
+			register "gen2_dec" = "LPC_IO(0xe00, 0x100)"
+			register "gen3_dec" = "LPC_IO(0xf00, 0x100)"
 			chip drivers/pc80/tpm
 				device pnp 0c31.0 on end
 			end
@@ -134,6 +133,5 @@ chip soc/intel/tigerlake
 			register "PchHdaAudioLinkHdaEnable" = "1"
 		end
 		device ref smbus on end
-		device ref fast_spi on end
 	end
 end

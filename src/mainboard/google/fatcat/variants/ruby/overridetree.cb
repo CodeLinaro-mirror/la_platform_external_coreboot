@@ -62,16 +62,33 @@ chip soc/intel/pantherlake
 		.tdp_pl4 = 150,
 	}"
 
-	register "fast_vmode_i_trip[PTL_CORE_1]" = "{
+	register "fast_vmode_i_trip[PTL_SKU_1]" = "{
 		[VR_DOMAIN_IA] = 74 * 4,
 		[VR_DOMAIN_GT] = 38 * 4,
 		[VR_DOMAIN_SA] = 38 * 4
 	}"
-	register "fast_vmode_i_trip[PTL_CORE_2]" = "{
+	register "fast_vmode_i_trip[PTL_SKU_5]" = "{
 		[VR_DOMAIN_IA] = 74 * 4,
 		[VR_DOMAIN_GT] = 38 * 4,
 		[VR_DOMAIN_SA] = 38 * 4
 	}"
+
+	# Acoustic Noise settings and slew rate configuration:
+	register "enable_acoustic_noise_mitigation" = "true"
+	# Slew rate for IA Domain: Fast/4
+	register "slow_slew_rate_config[VR_DOMAIN_IA]" = "SLEW_FAST_4"
+	# Slew rate for GT Domain: Fast/2
+	register "slow_slew_rate_config[VR_DOMAIN_GT]" = "SLEW_FAST_2"
+	# Slew rate for ATOM Domain: Fast/4
+	register "slow_slew_rate_config[VR_DOMAIN_ATOM]" = "SLEW_FAST_4"
+	register "disable_fast_pkgc_ramp[VR_DOMAIN_IA]" = "true"
+	register "disable_fast_pkgc_ramp[VR_DOMAIN_GT]" = "true"
+	register "disable_fast_pkgc_ramp[VR_DOMAIN_ATOM]" = "true"
+	register "pcore_hysteresis_window_ms" = "3"
+	register "ecore_hysteresis_window_ms" = "3"
+
+	# VCCSA Shutdown mitigation setting
+	register "vccsa_shutdown" = "1"
 
 	register "usb2_ports[0]" = "USB2_PORT_TYPE_C(OC_SKIP)"	# USB2_C0
 	register "usb2_ports[1]" = "USB2_PORT_TYPE_C(OC_SKIP)"	# USB2_C1
@@ -125,8 +142,8 @@ chip soc/intel/pantherlake
 	#| I2C5              | Touchscreen               |
 	#+-------------------+---------------------------+
 	register "common_soc_config" = "{
-		/* Render OEM footer logo 100px above from the edge */
-		.logo_bottom_margin = 100,
+		/* Render OEM footer logo 200px above from the edge */
+		.logo_bottom_margin = 200,
 		.chipset_lockdown = CHIPSET_LOCKDOWN_COREBOOT,
 		.i2c[0] = {
 			.speed = I2C_SPEED_FAST,
@@ -152,7 +169,7 @@ chip soc/intel/pantherlake
 	device domain 0 on
 		device ref igpu on
 			chip drivers/gfx/generic
-				register "device_count" = "4"
+				register "device_count" = "5"
 				# DDIA for eDP
 				register "device[0].name" = ""LCD0""
 				register "device[0].type" = "panel"
@@ -172,7 +189,102 @@ chip soc/intel/pantherlake
 			    device generic 0 on end
 			end
 		end
+		device ref dtt on
+			chip drivers/intel/dptf
+				## sensor information
+				register "options.tsr[0].desc" = ""DDR_SOC""
+				register "options.tsr[1].desc" = ""Charger""
+				register "options.tsr[2].desc" = ""5V choke""
 
+				## Active Policy
+				# FIXME: below values are initial reference values only
+				register "policies.active" = "{
+						[0] = {
+							.target = DPTF_TEMP_SENSOR_0,
+							.thresholds = {
+									TEMP_PCT(50, 58),
+								}
+							},
+						[1] = {
+							.target = DPTF_TEMP_SENSOR_1,
+							.thresholds = {
+									TEMP_PCT(65, 58),
+								}
+							},
+						[2] = {
+							.target = DPTF_TEMP_SENSOR_2,
+							.thresholds = {
+									TEMP_PCT(60, 58),
+								}
+							}
+				}"
+
+				## Passive Policy
+				# TODO: below values are initial reference values only
+				register "policies.passive" = "{
+						[0] = DPTF_PASSIVE(CPU,         CPU,           95, 5000),
+						[1] = DPTF_PASSIVE(CPU,         TEMP_SENSOR_0, 85, 5000),
+						[2] = DPTF_PASSIVE(CPU,         TEMP_SENSOR_1, 85, 5000),
+						[3] = DPTF_PASSIVE(CHARGER,     TEMP_SENSOR_2, 80, 5000),
+				}"
+
+				## Critical Policy
+				# TODO: below values are initial reference values only
+				register "policies.critical" = "{
+						[0] = DPTF_CRITICAL(CPU,          100, SHUTDOWN),
+						[1] = DPTF_CRITICAL(TEMP_SENSOR_0, 90, SHUTDOWN),
+						[2] = DPTF_CRITICAL(TEMP_SENSOR_1, 90, SHUTDOWN),
+						[3] = DPTF_CRITICAL(TEMP_SENSOR_2, 85, SHUTDOWN),
+				}"
+
+				## Power Limits Control
+				register "controls.power_limits" = "{
+						.pl1 = {
+							.min_power = 12000,
+							.max_power = 15000,
+							.time_window_min = 28 * MSECS_PER_SEC,
+							.time_window_max = 32 * MSECS_PER_SEC,
+							.granularity = 200,
+						},
+						.pl2 = {
+							.min_power = 55000,
+							.max_power = 55000,
+							.time_window_min = 28 * MSECS_PER_SEC,
+							.time_window_max = 32 * MSECS_PER_SEC,
+							.granularity = 1000,
+						}
+				}"
+
+				## Charger Performance Control (Control, mA)
+				register "controls.charger_perf" = "{
+						[0] = { 255, 3000 },
+						[1] = {  24, 1500 },
+						[2] = {  16, 1000 },
+						[3] = {   8,  500 }
+				}"
+
+				# Fan Performance Control (Percent, Speed, Noise, Power) - note
+				# that since we define fine_grained_control below, this table
+				# is for reference only.
+				register "controls.fan_perf" = "{
+					[0] = {  90, 6700, 220, 2200, },
+					[1] = {  80, 5800, 180, 1800, },
+					[2] = {  70, 5000, 145, 1450, },
+					[3] = {  60, 4900, 115, 1150, },
+					[4] = {  50, 3838,  90,  900, },
+					[5] = {  40, 2904,  55,  550, },
+					[6] = {  30, 2337,  30,  300, },
+					[7] = {  20, 1608,  15,  150, },
+					[8] = {  10,  800,  10,  100, },
+					[9] = {   0,    0,   0,   50, }
+				}"
+
+				# Fan options
+				register "options.fan.fine_grained_control" = "true"
+				register "options.fan.step_size" = "2"
+				device generic 0 alias dptf_policy on end
+			end
+		end
 		device ref iaa off end
 		device ref tbt_pcie_rp0 on end
 		device ref tbt_pcie_rp1 on end
@@ -265,13 +377,6 @@ chip soc/intel/pantherlake
 			.clk_req = 6,
 			.flags = PCIE_RP_CLK_REQ_DETECT | PCIE_RP_LTR | PCIE_RP_AER,
 			}"
-			chip soc/intel/common/block/pcie/rtd3
-				register "is_storage" = "true"
-				register "enable_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_HIGH(GPP_B16)"
-				register "reset_gpio" = "ACPI_GPIO_OUTPUT_ACTIVE_LOW(GPP_B09)"
-				register "srcclk_pin" = "6"
-				device generic 0 on end
-			end
 		end # Gen4 M.2 SSD
 
 		device ref cnvi_wifi on
@@ -284,7 +389,12 @@ chip soc/intel/pantherlake
 			end
 		end # CNVi
 
-		device ref cnvi_bluetooth on end
+		device ref cnvi_bluetooth on
+			chip soc/intel/common/block/cnvi
+				register "wake" = "GPE0_PME_B0"
+				device generic 0 on end
+			end
+		end
 
 		# NOTE: i2c0 is function 0; hence it needs to be enabled when any of i2c1-5 is enabled.
 		# TPM device is under i2c3. Therefore, i2c0 needs to be enabled anyways.
@@ -337,7 +447,7 @@ chip soc/intel/pantherlake
 		end # I2C4
 		device ref i2c5 on
 			chip drivers/i2c/hid
-				register "generic.hid" = ""GT7936L""
+				register "generic.hid" = ""GT 7936""
 				register "generic.desc" = ""Goodix Touchscreen""
 				register "generic.irq" = "ACPI_IRQ_LEVEL_LOW(GPP_F18_IRQ)"
 				register "generic.detect" = "1"
@@ -355,7 +465,7 @@ chip soc/intel/pantherlake
 				device i2c 0x14 on end
 			end
 			chip drivers/i2c/hid
-				register "generic.hid" = ""GT7936L""
+				register "generic.hid" = ""GT 7936""
 				register "generic.desc" = ""Goodix Touchscreen""
 				register "generic.irq" = "ACPI_IRQ_LEVEL_LOW(GPP_F18_IRQ)"
 				register "generic.detect" = "1"
@@ -374,7 +484,6 @@ chip soc/intel/pantherlake
 			end
 		end # I2C5
 		device ref gspi0 on end
-		device ref smbus on end
 		device ref hda on
 			chip drivers/sof
 				register "spkr_tplg" = "tas2563"

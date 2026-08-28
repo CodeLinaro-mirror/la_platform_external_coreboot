@@ -8,6 +8,8 @@ chip soc/intel/skylake
         register "PmConfigSlpSusMinAssert" = "3"        # 500ms
         register "PmConfigSlpAMinAssert" = "3"          # 2s
 
+	# Generate ACPI P-State table
+	register "eist_enable" = "true"
 	device domain 0 on
 		subsystemid 0x17aa 0x225d inherit
 		device ref igpu on
@@ -31,8 +33,8 @@ chip soc/intel/skylake
 		device ref lpc_espi on
 			register "serirq_mode" = "SERIRQ_CONTINUOUS"
 
-			register "gen1_dec" = "0x007c1601"
-			register "gen2_dec" = "0x000c15e1"
+			register "gen1_dec" = "LPC_IO(0x1600, 0x80)"
+			register "gen2_dec" = "LPC_IO(0x15e0, 0x10)"
 			register "lpc_ioe"  = "LPC_IOE_EC_4E_4F |
 					       LPC_IOE_EC_62_66 |
 					       LPC_IOE_KBC_60_64"
@@ -40,7 +42,7 @@ chip soc/intel/skylake
 			chip ec/lenovo/pmh7
 				register "backlight_enable" = "true"
 				register "dock_event_enable" = "true"
-				device pnp ff.1 on end # dummy
+				device pnp 15e0.0 alias pmh7 on end
 			end
 
 			chip ec/lenovo/h8
@@ -61,7 +63,7 @@ chip soc/intel/skylake
 				register "eventc_enable" = "0xff"
 				register "eventd_enable" = "0xff"
 				register "evente_enable" = "0x9d"
-				device pnp ff.2 on # dummy
+				device pnp 62.0 alias lenovo_ec on
 					io 0x60 = 0x62
 					io 0x62 = 0x66
 					io 0x64 = 0x1600

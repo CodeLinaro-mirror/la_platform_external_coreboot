@@ -80,7 +80,7 @@ config BOOTMEDIA_LOCK_TOPSWAP
 	help
 	  Select this if you want to write-protect the BOOTBLOCK and COREBOOT
 	  (Slot A) regions as specified in the Top Swap FMAP. You will be able to
-	  write to the TOPSWAP and COREBOOT_TS (Slot B) regions and set the
+	  write to the BOOTBLOCK_B and COREBOOT_B (Slot B) regions and set the
 	  attempt_slot_b CMOS option to run updated firmware. The BOOTBLOCK and
 	  COREBOOT regions will remain a read-only golden copy, which you can
 	  then revert to by resetting CMOS.
@@ -106,6 +106,14 @@ config BOOTMEDIA_SMM_BWP
 	  Only allow flash writes in SMM. Select this if you want to use SMMSTORE
 	  while also preventing unauthorized writes through the internal controller.
 	  Note that this breaks flashconsole, since the flash becomes read-only.
+
+config BOOTMEDIA_SMM_BWP_RUNTIME_OPTION
+	bool "Boot media only writable in SMM can be controlled via option API"
+	depends on BOOTMEDIA_SMM_BWP
+	depends on DRIVERS_OPTION_CFR
+	help
+	  Provide a runtime option "bios_lock" to enable or disable SMM BIOS Write Protection
+	  via the option API.
 
 choice
 	prompt "SPI Flash write protection duration"

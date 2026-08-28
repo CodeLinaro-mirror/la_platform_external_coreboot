@@ -111,6 +111,7 @@ struct device_operations pmc_ops = {
 };
 
 static const unsigned short pci_device_ids[] = {
+	PCI_DID_INTEL_NVL_PMC,
 	PCI_DID_INTEL_WCL_PMC,
 	PCI_DID_INTEL_PTL_H_PMC,
 	PCI_DID_INTEL_PTL_U_H_PMC,
@@ -128,7 +129,6 @@ static const unsigned short pci_device_ids[] = {
 	PCI_DID_INTEL_APL_PMC,
 	PCI_DID_INTEL_GLK_PMC,
 	PCI_DID_INTEL_CNP_H_PMC,
-	PCI_DID_INTEL_ICP_PMC,
 	PCI_DID_INTEL_CMP_PMC,
 	PCI_DID_INTEL_CMP_H_PMC,
 	PCI_DID_INTEL_TGP_PMC,

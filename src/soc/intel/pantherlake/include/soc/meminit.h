@@ -3,6 +3,7 @@
 #ifndef _SOC_PANTHERLAKE_MEMINIT_H_
 #define _SOC_PANTHERLAKE_MEMINIT_H_
 
+#include <fsp/api.h>
 #include <fsp/soc_binding.h>
 #include <intelblocks/meminit.h>
 #include <types.h>
@@ -99,9 +100,6 @@ struct mb_cfg {
 
 	/* Board type */
 	uint8_t user_bd;
-
-	/* Command Mirror */
-	uint8_t cmd_mirror;
 };
 
 void memcfg_init(FSPM_UPD *memupd, const struct mb_cfg *mb_cfg,

@@ -4,6 +4,7 @@
 
 #include <arch/cpu.h>
 #include <bootstate.h>
+#include <commonlib/list.h>
 #include <types.h>
 
 struct thread_mutex {
@@ -43,7 +44,7 @@ struct thread {
 	int id;
 	uintptr_t stack_current;
 	uintptr_t stack_orig;
-	struct thread *next;
+	struct list_node list_node;
 	enum cb_err (*entry)(void *);
 	void *entry_arg;
 	int can_yield;
@@ -68,6 +69,9 @@ int thread_yield_microseconds(unsigned int microsecs);
  */
 void thread_coop_enable(void);
 void thread_coop_disable(void);
+
+/* Returns true if handle belongs to the currently running thread. */
+bool thread_is_current(const struct thread_handle *handle);
 
 void thread_mutex_lock(struct thread_mutex *mutex);
 void thread_mutex_unlock(struct thread_mutex *mutex);
@@ -94,6 +98,14 @@ static inline void thread_coop_disable(void) {}
 static inline void thread_mutex_lock(struct thread_mutex *mutex) {}
 
 static inline void thread_mutex_unlock(struct thread_mutex *mutex) {}
+
+static inline bool thread_is_current(const struct thread_handle *handle)
+{
+	return false;
+}
+
 #endif
+/* Check all thread stacks for overruns. */
+int thread_check_stacks(void);
 
 #endif /* THREAD_H_ */

@@ -16,12 +16,12 @@ ramstage-y += sata.c
 ramstage-y += usb_ehci.c
 ramstage-y += usb_xhci.c
 ramstage-y += me.c
-ramstage-y += me_8.x.c
 ramstage-y += me_common.c
 ramstage-y += smbus.c
 ramstage-y += ../common/pciehp.c
 
 ramstage-y += me_status.c
+ramstage-$(CONFIG_DRIVERS_OPTION_CFR) += cfr.c
 
 ramstage-$(CONFIG_ELOG) += elog.c
 

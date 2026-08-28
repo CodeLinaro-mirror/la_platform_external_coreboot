@@ -13,7 +13,7 @@
 #include <soc/dptx_reg.h>
 #include <timer.h>
 
-static void mtk_edp_pattern(struct mtk_dp *mtk_dp, u8 lane_count, u8 pattern)
+static void mtk_edp_pattern(const struct mtk_dp *mtk_dp, u8 lane_count, u8 pattern)
 {
 	u8 aux_offset;
 
@@ -41,7 +41,7 @@ static void mtk_edp_pattern(struct mtk_dp *mtk_dp, u8 lane_count, u8 pattern)
 		break;
 	case DPTX_PATTERN_UNKNOWN:
 	default:
-		printk(BIOS_ERR, "Set default or unknown pattern\n");
+		printk(BIOS_ERR, "Set default or unknown pattern %d\n", pattern);
 		mtk_dp_mask(mtk_dp, REG_3400_DP_TRANS_P0, 0x0, PATTERN_EN_DP_TRANS_4P_MASK);
 		return;
 	}
@@ -49,11 +49,14 @@ static void mtk_edp_pattern(struct mtk_dp *mtk_dp, u8 lane_count, u8 pattern)
 	dptx_auxwrite_dpcd(mtk_dp, DP_AUX_NATIVE_WRITE, DPCD_00102, 0x1, &aux_offset);
 }
 
-static void update_swing_preemphasis(struct mtk_dp *mtk_dp, u8 lane_count,
+static void update_swing_preemphasis(const struct mtk_dp *mtk_dp, u8 lane_count,
 				     u8 dpcd_adjust_req[DP_LANSE_ADJUST_SIZE])
 {
 	u8 swing_val[MAX_LANECOUNT];
 	u8 preemphasis[MAX_LANECOUNT];
+
+	if (lane_count > ARRAY_SIZE(swing_val))
+		die("Invalid eDP lane count %u > %zu\n", lane_count, ARRAY_SIZE(swing_val));
 
 	for (int lane = 0; lane < lane_count; lane++) {
 		u8 val;
@@ -85,7 +88,7 @@ static void update_swing_preemphasis(struct mtk_dp *mtk_dp, u8 lane_count,
 	dptx_hal_set_swing_preemphasis(mtk_dp, lane_count, swing_val, preemphasis);
 }
 
-static void dptx_training_changemode(struct mtk_dp *mtk_dp)
+static void dptx_training_changemode(const struct mtk_dp *mtk_dp)
 {
 	dptx_hal_phyd_reset(mtk_dp);
 	dptx_hal_swing_emp_reset(mtk_dp);
@@ -93,7 +96,7 @@ static void dptx_training_changemode(struct mtk_dp *mtk_dp)
 	mdelay(2);
 }
 
-static void mtk_edp_train_setting(struct mtk_dp *mtk_dp,
+static void mtk_edp_train_setting(const struct mtk_dp *mtk_dp,
 				  u8 linkrate, u8 lanecount)
 {
 	u8 lanecount_enhanced_frame;
@@ -120,12 +123,12 @@ static void mtk_edp_train_setting(struct mtk_dp *mtk_dp,
 	       linkrate, lanecount);
 }
 
-static void drm_dp_dpcd_read_link_status(struct mtk_dp *mtk_dp, u8 status[DP_LINK_STATUS_SIZE])
+static void drm_dp_dpcd_read_link_status(const struct mtk_dp *mtk_dp, u8 status[DP_LINK_STATUS_SIZE])
 {
 	dptx_auxread_dpcd(mtk_dp, DP_AUX_NATIVE_READ, DPCD_00202, DP_LINK_STATUS_SIZE, status);
 }
 
-static int mtk_edp_train_cr(struct mtk_dp *mtk_dp, u8 lane_count)
+static int mtk_edp_train_cr(const struct mtk_dp *mtk_dp, u8 lane_count)
 {
 	u8 lane_adjust[DP_LANSE_ADJUST_SIZE];
 	u8 link_status[DP_LINK_STATUS_SIZE];
@@ -197,7 +200,7 @@ static int mtk_edp_train_cr(struct mtk_dp *mtk_dp, u8 lane_count)
 	return DPTX_TRANING_FAIL;
 }
 
-static int mtk_edp_train_eq(struct mtk_dp *mtk_dp, u8 lane_count)
+static int mtk_edp_train_eq(const struct mtk_dp *mtk_dp, u8 lane_count)
 {
 	u8 lane_adjust[2];
 	u8 link_status[DP_LINK_STATUS_SIZE];
@@ -262,8 +265,8 @@ int dptx_set_trainingstart(struct mtk_dp *mtk_dp)
 	buffer = 0x1;
 	dptx_auxwrite_dpcd(mtk_dp, DP_AUX_NATIVE_WRITE, DPCD_00600, 0x1, &buffer);
 
-	linkrate = mtk_dp->rx_cap[1];
-	lanecount = mtk_dp->rx_cap[2] & 0x1F;
+	linkrate = mtk_dp->train_info.linkrate;
+	lanecount = mtk_dp->train_info.linklane_count;
 
 	printk(BIOS_INFO, "RX support linkrate = %#x, lanecount = %#x\n", linkrate, lanecount);
 

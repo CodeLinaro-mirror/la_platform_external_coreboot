@@ -35,10 +35,10 @@ chip northbridge/intel/sandybridge
 			# Set max SATA speed to 6.0 Gb/s
 			register "sata_interface_speed_support" = "0x3"
 
-			register "gen1_dec" = "0x007c1611"
-			register "gen2_dec" = "0x00040069"
-			register "gen3_dec" = "0x000c0701"
-			register "gen4_dec" = "0x000c06a1"
+			register "gen1_dec" = "LPC_IO(0x1600, 0x80)"
+			register "gen2_dec" = "LPC_IO(0x68, 0x8)"
+			register "gen3_dec" = "LPC_IO(0x700, 0x10)"
+			register "gen4_dec" = "LPC_IO(0x6a0, 0x10)"
 
 			register "xhci_switchable_ports" = "0x3"
 			register "superspeed_capable_ports" = "0x3"
@@ -85,7 +85,7 @@ chip northbridge/intel/sandybridge
 				end
 
 				chip ec/lenovo/h8
-					device pnp ff.1 on # dummy
+					device pnp 62.0 alias lenovo_ec on
 						io 0x60 = 0x62
 						io 0x62 = 0x66
 						io 0x64 = 0x1600
@@ -96,8 +96,6 @@ chip northbridge/intel/sandybridge
 					register "config1" = "0x04"
 					register "config2" = "0xa0"
 					register "config3" = "0x62"
-
-					register "has_keyboard_backlight" = "0"
 
 					register "beepmask0" = "0x00"
 					register "beepmask1" = "0x87"
